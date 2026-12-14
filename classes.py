@@ -224,37 +224,46 @@ class Statistics:
 
 class ColorMaster:
     def __init__(self):
-        self._log_line = None
-        self._last_colors = [None] * 2   # len(last_colors) = amount of values to consider change (remove jitters)
+        self._current_color = None
+        self._prev_non_gray_color = None
         self._last_change_color = None
+        self._missed_count = 0
 
     def update(self, color):
-        self.color = color
-        if color == Color.GRAY:
+        self._current_color = color
+        if color == Color.GRAY or color is None:
             return None
+
         log_line = None
-        if self._is_changed:
-            if self._last_change_color and self.color:
-                log_line = LOG_MODES[self._last_change_color][self._last_colors[-1]]
-            self._last_change_color = self.color
+        if color == Color.RED:
+            self._missed_count += 1
+            self._prev_non_gray_color = Color.RED
+            if self._missed_count > settings.max_miss_threshold:
+                if self._last_change_color != Color.RED:
+                    if self._last_change_color is not None:
+                        log_line = LOG_MODES[self._last_change_color][Color.RED]
+                    self._last_change_color = Color.RED
+        else:
+            self._missed_count = 0
+            if self._last_change_color is None:
+                self._last_change_color = color
+            elif self._last_change_color == Color.RED:
+                log_line = LOG_MODES[Color.RED][color]
+                self._last_change_color = color
+            elif color != self._last_change_color and self._prev_non_gray_color == color:
+                log_line = LOG_MODES[self._last_change_color][color]
+                self._last_change_color = color
+            self._prev_non_gray_color = color
+
         return log_line
 
     @property
     def color(self):
-        return self._last_colors[-1]
-
-    @color.setter
-    def color(self, color):
-        # add the new color to the last_colors list and remove the last color
-        self._last_colors = (self._last_colors[1:] + [color])
+        return self._current_color
 
     @property
-    def _is_changed(self):
-        # if all last_colors are the same
-        if all(color == self._last_colors[0] for color in self._last_colors):
-            # check if they different from the last_change_color
-            return self._last_colors[0] != self._last_change_color
-        return False
+    def last_change_color(self):
+        return self._last_change_color
 
 
 class PingTableLine:
@@ -401,13 +410,16 @@ class PingTableLine:
     def update_line(self, color):
         with self._lock:
             log_mode = self._color.update(color)
+            confirmed_color = self._color.last_change_color
             host_name = self._host_name
             if color == Color.GREEN:
-                if self._status in (Status.OFFLINE, Status.CALCULATING):
+                if confirmed_color == Color.GREEN and self._status in (Status.OFFLINE, Status.CALCULATING):
                     self.status = Status.ONLINE
                 self._statistics += True
             elif color in (Color.RED, Color.YELLOW):
-                if self._status in (Status.ONLINE, Status.CALCULATING):
+                if self._status == Status.CALCULATING or (
+                    self._status == Status.ONLINE and confirmed_color in (Color.RED, Color.YELLOW)
+                ):
                     self.status = Status.OFFLINE
                 self._statistics += False
         if log_mode and not (settings.log_ignore_dock and log_mode in (LOG_MODE_Y2R, LOG_MODE_R2Y)):

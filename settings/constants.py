@@ -12,6 +12,7 @@ class Config(BaseEnum):
     DOCK_TIME = 'dock time (ms)'
     LOG_SAVE = 'save log (hours)'
     LOG_IGNORE_DOCK = 'ignore dock on log (T/F)'
+    MAX_MISS_THRESHOLD = 'max miss threshold'
 
 
 class Default(BaseEnum):
@@ -25,6 +26,7 @@ class Default(BaseEnum):
     DOCK_TIME = 400
     LOG_SAVE = 72
     LOG_IGNORE_DOCK = 0
+    MAX_MISS_THRESHOLD = 2
 
 
 class RangeOf(BaseEnum):
@@ -38,6 +40,7 @@ class RangeOf(BaseEnum):
     DOCK_TIME = (0, 1000)
     LOG_SAVE = (0, 168)
     LOG_IGNORE_DOCK = (0, 1)
+    MAX_MISS_THRESHOLD = (0, 10)
 
 
 DEFAULT_SETTINGS = {Config.TEXT_SIZE: Default.TEXT_SIZE,
@@ -49,7 +52,8 @@ DEFAULT_SETTINGS = {Config.TEXT_SIZE: Default.TEXT_SIZE,
                     Config.NUM_OF_TABLES: Default.NUM_OF_TABLES,
                     Config.DOCK_TIME: Default.DOCK_TIME,
                     Config.LOG_SAVE: Default.LOG_SAVE,
-                    Config.LOG_IGNORE_DOCK: Default.LOG_IGNORE_DOCK}
+                    Config.LOG_IGNORE_DOCK: Default.LOG_IGNORE_DOCK,
+                    Config.MAX_MISS_THRESHOLD: Default.MAX_MISS_THRESHOLD}
 
 RANGE_OF_SETTINGS = {Config.TEXT_SIZE: RangeOf.TEXT_SIZE,
                      Config.SLEEP_TIMER: RangeOf.PING_SLEEP_TIMER,
@@ -60,7 +64,8 @@ RANGE_OF_SETTINGS = {Config.TEXT_SIZE: RangeOf.TEXT_SIZE,
                      Config.NUM_OF_TABLES: RangeOf.NUM_OF_TABLES,
                      Config.DOCK_TIME: RangeOf.DOCK_TIME,
                      Config.LOG_SAVE: RangeOf.LOG_SAVE,
-                     Config.LOG_IGNORE_DOCK: RangeOf.LOG_IGNORE_DOCK}
+                     Config.LOG_IGNORE_DOCK: RangeOf.LOG_IGNORE_DOCK,
+                     Config.MAX_MISS_THRESHOLD: RangeOf.MAX_MISS_THRESHOLD}
 
 SETTINGS_FILE = 'settings.txt'
 TEXT_HEAD_RATIO = 1

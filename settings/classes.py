@@ -29,6 +29,7 @@ class Settings:
         self._dock_time = None
         self._log_save = None
         self._log_ignore_dock = None
+        self._max_miss_threshold = None
         self.config_params = self._read_settings_file()
 
     @property
@@ -154,6 +155,10 @@ class Settings:
         return self._log_ignore_dock
 
     @property
+    def max_miss_threshold(self):
+        return self._max_miss_threshold
+
+    @property
     def config_params(self):
         return {Config.TEXT_SIZE: self.text_size,
                 Config.SLEEP_TIMER: self.ping_sleep_timer,
@@ -164,7 +169,8 @@ class Settings:
                 Config.NUM_OF_TABLES: self.num_of_tables,
                 Config.DOCK_TIME: self.dock_time,
                 Config.LOG_SAVE: self._log_save,
-                Config.LOG_IGNORE_DOCK: self._log_ignore_dock}
+                Config.LOG_IGNORE_DOCK: self._log_ignore_dock,
+                Config.MAX_MISS_THRESHOLD: self.max_miss_threshold}
 
     @config_params.setter
     def config_params(self, config_params):
@@ -180,6 +186,9 @@ class Settings:
         self._dock_time = _clamp_setting(Config.DOCK_TIME, config_params.get(Config.DOCK_TIME))
         self._log_save = _clamp_setting(Config.LOG_SAVE, config_params.get(Config.LOG_SAVE))
         self._log_ignore_dock = _clamp_setting(Config.LOG_IGNORE_DOCK, config_params.get(Config.LOG_IGNORE_DOCK))
+        self._max_miss_threshold = _clamp_setting(
+            Config.MAX_MISS_THRESHOLD, config_params.get(Config.MAX_MISS_THRESHOLD)
+        )
         self._table_adder %= self._num_of_tables
         if self._root:
             self._set_config()

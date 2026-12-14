@@ -272,9 +272,15 @@ class IntInputBox(FloatInputBox):
     def validate(self, action, index, value_if_allowed: str, prior_value, text, validation_type, trigger_type,
                  widget_name):
         if value_if_allowed:
+            if value_if_allowed != value_if_allowed.strip() or value_if_allowed.startswith('+') or '_' in value_if_allowed:
+                return False
             try:
-                int(value_if_allowed)
+                parsed = int(value_if_allowed)
             except ValueError:
+                return False
+            if self._from is not None and self._from >= 0 and parsed < 0:
+                return False
+            if self._to is not None and parsed > self._to:
                 return False
         return True
 
