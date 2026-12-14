@@ -52,6 +52,7 @@ class Status(BaseEnum):
 
 
 FILE_TYPES = (('Pinger Files (*.pngr)', '*.pngr'), ('All Files (*.*)', '*.*'))
+MAX_AUTO_INSERT_IPS = 512
 
 MODIFIER_KEYS = {Modifiers.SHIFT: 1,
                  Modifiers.CAPS_LOCK: 2,

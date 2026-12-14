@@ -874,7 +874,8 @@ class AutoInsertWin:
 
     def _close_cmd(self, *_):
         self._menu.auto_insert_closed()
-        self._my_window.destroy()
+        if self._my_window.winfo_exists():
+            self._my_window.destroy()
 
     def _submit_cmd(self, *_):
         start_octets = [item.value for item in self._start_ip]
@@ -887,8 +888,12 @@ class AutoInsertWin:
         if start_addr > end_addr:
             msgbox.showerror('Error!', 'Start IP must be less than or equal to End IP!')
             return
-        if int(end_addr) - int(start_addr) + 1 > 256:
-            msgbox.showerror('Error!', 'IP range too large (maximum 256 addresses at once).')
+        if int(end_addr) - int(start_addr) + 1 > MAX_AUTO_INSERT_IPS:
+            msgbox.showerror(
+                'Error!',
+                f'IP range too large (maximum {MAX_AUTO_INSERT_IPS} addresses at once).',
+                parent=self._my_window,
+            )
             return
         self._menu.auto_insert(start_addr, end_addr, self._index)
         self._close_cmd()
@@ -1171,7 +1176,15 @@ class Menu:
     def auto_insert(self, start_ip, end_ip, table_index):
         if not (0 <= table_index < len(self._tables)):
             return
-        for ip_int in range(int(start_ip), int(end_ip) + 1):
+        start_int = int(start_ip)
+        end_int = int(end_ip)
+        if start_int > end_int or (end_int - start_int + 1) > MAX_AUTO_INSERT_IPS:
+            msgbox.showerror(
+                'Error!',
+                f'IP range too large (maximum {MAX_AUTO_INSERT_IPS} addresses at once).',
+            )
+            return
+        for ip_int in range(start_int, end_int + 1):
             ip_str = str(ipaddress.IPv4Address(ip_int))
             self._tables[table_index].add((f'auto {ip_str}', ip_str))
 
