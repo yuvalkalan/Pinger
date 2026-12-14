@@ -81,7 +81,7 @@ class LogFile:
             if os.path.exists(self._file_name):
                 try:
                     with open(self._file_name, 'rb') as log_file:
-                        content = log_file.read().decode('utf-8', errors='replace')
+                        content = log_file.read().decode('utf-8-sig', errors='replace')
                 except OSError:
                     return
                 for raw_line in content.splitlines():

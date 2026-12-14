@@ -25,7 +25,8 @@ def init_root():
     root = tk.Tk()
     stl = ttk.Style()
     theme = stl.theme_use()
-    stl.theme_create('wrapper', parent=theme)
+    if 'wrapper' not in stl.theme_names():
+        stl.theme_create('wrapper', parent=theme)
     stl.theme_use('wrapper')
     stl.map('Treeview', background=[('selected', '#0078d7')])
     root.geometry(SCREEN_SIZE)

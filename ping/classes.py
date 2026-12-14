@@ -139,6 +139,8 @@ class PingSocket:
                 continue
 
             if response_type == ICMP_ECHO_REPLY:
+                if self._ip != '255.255.255.255' and src_ip[0] != self._ip:
+                    continue
                 resp_id, resp_seq = struct.unpack('!HH', response[ihl + 4:ihl + 8])
                 if resp_id != self._identifier or resp_seq != self._sequence:
                     continue
@@ -155,6 +157,9 @@ class PingSocket:
                 if orig_ihl < 20 or len(response) < orig_ip_start + orig_ihl + 8:
                     continue
                 if response[orig_ip_start + 9] != socket.IPPROTO_ICMP:
+                    continue
+                orig_dst = socket.inet_ntoa(response[orig_ip_start + 16:orig_ip_start + 20])
+                if self._ip != '255.255.255.255' and orig_dst != self._ip:
                     continue
                 orig_icmp_start = orig_ip_start + orig_ihl
                 orig_type, _, _, orig_id, orig_seq = struct.unpack(

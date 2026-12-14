@@ -136,14 +136,15 @@ class Table:
         self._tree.bind('<Button-3>', self._popup_menu)
         self._tree.bind('<FocusOut>', lambda e: self._tree.selection_set([]))
         self._have_changed = False
-        self._master.after(0, self.set_size)
+        self._size_after_id = self._tree.after(0, self.set_size)
 
     def set_size(self):
+        self._size_after_id = None
         if not self._tree.winfo_exists():
             return
         length = self._tree.winfo_width()
         if length <= 1:
-            self._master.after(50, self.set_size)
+            self._size_after_id = self._tree.after(50, self.set_size)
             return
         col_width = max(length // len(self._titles), 20)
         for title in self._titles:
@@ -183,18 +184,16 @@ class Table:
             self._tree.delete(iid)
 
     def _switch_pos(self, first, second):
-        children = self.children
         first_row, second_row = self._tree.item(first), self._tree.item(second)
         first_value, first_tag = first_row['values'], first_row['tags']
         second_value, second_tag = second_row['values'], second_row['tags']
-        self._tree.delete(first)
-        self._tree.insert('', children.index(first), iid=first, values=second_value, tags=second_tag)
-        self._tree.delete(second)
-        self._tree.insert('', children.index(second), iid=second, values=first_value, tags=first_tag)
+        self._tree.item(first, values=second_value, tags=second_tag)
+        self._tree.item(second, values=first_value, tags=first_tag)
 
     def _forward_cmd(self):
-        iids = self.selection
         children = self.children
+        selected = set(self.selection)
+        iids = [c for c in children if c in selected]
         if not iids or not children or children[0] in iids:
             return
         new = []
@@ -207,8 +206,9 @@ class Table:
         self._tree.selection_set(new)
 
     def _backward_cmd(self):
-        iids = self.selection[::-1]
         children = self.children
+        selected = set(self.selection)
+        iids = [c for c in reversed(children) if c in selected]
         if not iids or not children or children[-1] in iids:
             return
         new = []
@@ -224,6 +224,12 @@ class Table:
         return self._tree.insert('', tk.END, values=line)
 
     def delete(self):
+        if self._size_after_id is not None:
+            try:
+                self._tree.after_cancel(self._size_after_id)
+            except tk.TclError:
+                pass
+            self._size_after_id = None
         self._master.remove(self._frame)
         self._frame.destroy()
 

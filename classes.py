@@ -183,7 +183,7 @@ class PingTable(Table):
         for line in list(self._item_indexes.values()):
             self._submit_updates(*line.values)
             line.add_data_to_window()
-        self._after_id = self._master.after(settings.ping_sleep_timer, self._check_pingers)
+        self._after_id = self._master.after(min(settings.ping_sleep_timer, 250), self._check_pingers)
 
     @property
     def items(self):
@@ -976,7 +976,7 @@ class LogWin:
             if self._check_btn_v.get():
                 self._text.see(tk.END)
             self._last_value = new_value
-        self._after_id = self._my_window.after(settings.ping_sleep_timer, self._update)
+        self._after_id = self._my_window.after(min(settings.ping_sleep_timer, 250), self._update)
 
     def _set_filters(self):
         for hostname in log.hostnames:
@@ -1094,18 +1094,23 @@ class Menu:
             if chosen_file:
                 try:
                     try:
-                        with open(chosen_file, 'r', encoding='utf-8') as my_file:
+                        with open(chosen_file, 'r', encoding='utf-8-sig') as my_file:
                             content = my_file.read()
                     except UnicodeDecodeError:
                         with open(chosen_file, 'r') as my_file:
                             content = my_file.read()
                     lines = [line for line in content.splitlines() if line]
-                    parsed = [item.split('->', 1) for item in lines]
-                    for host, ip in parsed:
+                    parsed = []
+                    for item in lines:
+                        if '->' not in item:
+                            raise ValueError(f'Missing "->" separator in line: {item}')
+                        host, ip = item.split('->', 1)
                         if host == '' and ip == '':
+                            parsed.append((host, ip))
                             continue
-                        if not host or not valid_ip(ip):
+                        if not host or len(host) > MAX_SUBJECT_LENGTH - 2 or '->' in host or not valid_ip(ip):
                             raise ValueError(f'Invalid entry: {host}->{ip}')
+                        parsed.append((host, ip))
                     for table in self._tables:
                         table.reset()
                     settings.reset_adder()
@@ -1272,7 +1277,8 @@ def ask_for_save(tables, main_menu):
         if msg_box in [True, False]:
             if msg_box is True:
                 if main_menu.file_name:
-                    main_menu.save_file_cmd()
+                    if not main_menu.save_file_cmd():
+                        return False
                 else:
                     if not main_menu.save_as_file_cmd():
                         return False

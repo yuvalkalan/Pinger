@@ -104,7 +104,7 @@ class Settings:
     def _read_settings_file():
         items = dict(DEFAULT_SETTINGS)
         try:
-            with open(SETTINGS_FILE, 'r', encoding='utf-8') as my_file:
+            with open(SETTINGS_FILE, 'r', encoding='utf-8-sig') as my_file:
                 for raw_line in my_file:
                     line = raw_line.strip()
                     if not line or '=' not in line:
@@ -126,7 +126,7 @@ class Settings:
     def _read_color_thresholds_file() -> Tuple[Tuple[str, int], ...]:
         legacy_dock = None
         try:
-            with open(SETTINGS_FILE, 'r', encoding='utf-8') as my_file:
+            with open(SETTINGS_FILE, 'r', encoding='utf-8-sig') as my_file:
                 for raw_line in my_file:
                     line = raw_line.strip()
                     if not line or '=' not in line:
