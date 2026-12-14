@@ -50,7 +50,6 @@ DEFAULT_SETTINGS = {Config.TEXT_SIZE: Default.TEXT_SIZE,
                     Config.TTL: Default.PING_TTL,
                     Config.STATISTICS_CAPACITY: Default.STATISTICS_CAPACITY,
                     Config.NUM_OF_TABLES: Default.NUM_OF_TABLES,
-                    Config.DOCK_TIME: Default.DOCK_TIME,
                     Config.LOG_SAVE: Default.LOG_SAVE,
                     Config.LOG_IGNORE_DOCK: Default.LOG_IGNORE_DOCK,
                     Config.MAX_MISS_THRESHOLD: Default.MAX_MISS_THRESHOLD}
@@ -62,10 +61,13 @@ RANGE_OF_SETTINGS = {Config.TEXT_SIZE: RangeOf.TEXT_SIZE,
                      Config.TTL: RangeOf.PING_TTL,
                      Config.STATISTICS_CAPACITY: RangeOf.STATISTICS_CAPACITY,
                      Config.NUM_OF_TABLES: RangeOf.NUM_OF_TABLES,
-                     Config.DOCK_TIME: RangeOf.DOCK_TIME,
                      Config.LOG_SAVE: RangeOf.LOG_SAVE,
                      Config.LOG_IGNORE_DOCK: RangeOf.LOG_IGNORE_DOCK,
                      Config.MAX_MISS_THRESHOLD: RangeOf.MAX_MISS_THRESHOLD}
+
+COLOR_THRESHOLDS_KEY = 'color thresholds'
+COLOR_THRESHOLD_RANGE = (0, 10000)
+DEFAULT_COLOR_THRESHOLDS = ((Color.YELLOW, 0), (Color.GREEN, Default.DOCK_TIME))
 
 SETTINGS_FILE = 'settings.txt'
 TEXT_HEAD_RATIO = 1

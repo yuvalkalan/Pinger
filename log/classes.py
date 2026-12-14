@@ -130,7 +130,7 @@ class LogFile:
             log_content = {}
             for line_time, (sub, value) in zip(self._times, self._lines):
                 name = sub.strip()
-                if value in [LOG_MODE_R2G, LOG_MODE_Y2G, LOG_MODE_G2R, LOG_MODE_G2Y]:
+                if is_online_log_entry(value) is not None:
                     log_content[name] = (line_time, value)
             self._start = log_content
 

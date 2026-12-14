@@ -10,6 +10,41 @@ def _clamp_setting(key, value):
     return max(min(int(value), max_val), min_val)
 
 
+def _sanitize_color_thresholds(thresholds) -> Tuple[Tuple[str, int], ...]:
+    min_t, max_t = COLOR_THRESHOLD_RANGE
+    by_thresh = {}
+    for item in thresholds:
+        if not isinstance(item, (tuple, list)) or len(item) != 2:
+            continue
+        raw_color, raw_thresh = item
+        norm_color = normalize_color(str(raw_color))
+        if norm_color is None or norm_color in (Color.RED, Color.GRAY):
+            continue
+        try:
+            thresh = max(min(int(raw_thresh), max_t), min_t)
+        except (TypeError, ValueError):
+            continue
+        by_thresh[thresh] = norm_color
+    if not by_thresh:
+        return DEFAULT_COLOR_THRESHOLDS
+    return tuple((color_hex, thresh) for thresh, color_hex in sorted(by_thresh.items()))
+
+
+def _parse_color_thresholds(raw_value: str) -> Tuple[Tuple[str, int], ...]:
+    pairs = []
+    for entry in raw_value.split(','):
+        entry = entry.strip()
+        if not entry or ':' not in entry:
+            continue
+        color_part, thresh_part = entry.rsplit(':', 1)
+        pairs.append((color_part.strip(), thresh_part.strip()))
+    return _sanitize_color_thresholds(pairs)
+
+
+def _format_color_thresholds(thresholds) -> str:
+    return ','.join(f'{color_hex}:{thresh}' for color_hex, thresh in thresholds)
+
+
 class Settings:
     def __init__(self):
         self._running = True
@@ -26,10 +61,10 @@ class Settings:
         self._ping_ttl = None
         self._statistics_capacity = None
         self._num_of_tables = None
-        self._dock_time = None
         self._log_save = None
         self._log_ignore_dock = None
         self._max_miss_threshold = None
+        self._color_thresholds: Tuple[Tuple[str, int], ...] = self._read_color_thresholds_file()
         self.config_params = self._read_settings_file()
 
     @property
@@ -87,6 +122,34 @@ class Settings:
             return dict(DEFAULT_SETTINGS)
         return items
 
+    @staticmethod
+    def _read_color_thresholds_file() -> Tuple[Tuple[str, int], ...]:
+        legacy_dock = None
+        try:
+            with open(SETTINGS_FILE, 'r', encoding='utf-8') as my_file:
+                for raw_line in my_file:
+                    line = raw_line.strip()
+                    if not line or '=' not in line:
+                        continue
+                    key, value = line.split('=', 1)
+                    key = key.strip()
+                    value = value.strip()
+                    if key == COLOR_THRESHOLDS_KEY:
+                        return _parse_color_thresholds(value)
+                    if key == Config.DOCK_TIME:
+                        try:
+                            min_t, max_t = COLOR_THRESHOLD_RANGE
+                            legacy_dock = max(min(int(value), max_t), min_t)
+                        except ValueError:
+                            pass
+        except OSError:
+            return DEFAULT_COLOR_THRESHOLDS
+        if legacy_dock is not None:
+            if legacy_dock > 0:
+                return ((Color.YELLOW, 0), (Color.GREEN, legacy_dock))
+            return ((Color.GREEN, 0),)
+        return DEFAULT_COLOR_THRESHOLDS
+
     def set_text_size(self, new_text_size):
         if new_text_size is None:
             return
@@ -94,17 +157,20 @@ class Settings:
         if self._root:
             self._set_config()
 
-    def set_settings(self, new_settings):
+    def set_settings(self, new_settings, color_thresholds=None):
         self.config_params = new_settings
+        if color_thresholds is not None:
+            self.color_thresholds = color_thresholds
         try:
             with open(SETTINGS_FILE, 'w+', encoding='utf-8') as my_file:
-                text = '\n'.join([f'{key}={value}' for key, value in self.config_params.items()])
-                my_file.write(text)
+                lines = [f'{key}={value}' for key, value in self.config_params.items()]
+                lines.append(f'{COLOR_THRESHOLDS_KEY}={_format_color_thresholds(self._color_thresholds)}')
+                my_file.write('\n'.join(lines))
         except OSError:
             pass
 
     def reset_settings(self):
-        self.set_settings(dict(DEFAULT_SETTINGS))
+        self.set_settings(dict(DEFAULT_SETTINGS), color_thresholds=DEFAULT_COLOR_THRESHOLDS)
 
     def _set_config(self):
         self._tree_head_stl = ttk.Style()
@@ -144,7 +210,32 @@ class Settings:
 
     @property
     def dock_time(self):
-        return self._dock_time
+        for color_hex, min_thresh in self._color_thresholds:
+            if color_hex == Color.GREEN:
+                return min_thresh
+        return Default.DOCK_TIME
+
+    @property
+    def color_thresholds(self) -> List[Tuple[str, int]]:
+        return list(self._color_thresholds)
+
+    @color_thresholds.setter
+    def color_thresholds(self, value):
+        self._color_thresholds = _sanitize_color_thresholds(value)
+
+    def get_color_for_rtt(self, rtt) -> str:
+        if rtt is None:
+            return Color.RED
+        thresholds = self._color_thresholds
+        if not thresholds:
+            return Color.GREEN
+        assigned = thresholds[0][0]
+        for color_hex, min_thresh in thresholds:
+            if rtt >= min_thresh:
+                assigned = color_hex
+            else:
+                break
+        return assigned
 
     @property
     def log_save(self):
@@ -167,7 +258,6 @@ class Settings:
                 Config.TTL: self.ping_ttl,
                 Config.STATISTICS_CAPACITY: self.statistics_capacity,
                 Config.NUM_OF_TABLES: self.num_of_tables,
-                Config.DOCK_TIME: self.dock_time,
                 Config.LOG_SAVE: self._log_save,
                 Config.LOG_IGNORE_DOCK: self._log_ignore_dock,
                 Config.MAX_MISS_THRESHOLD: self.max_miss_threshold}
@@ -183,7 +273,6 @@ class Settings:
             Config.STATISTICS_CAPACITY, config_params.get(Config.STATISTICS_CAPACITY)
         )
         self._num_of_tables = _clamp_setting(Config.NUM_OF_TABLES, config_params.get(Config.NUM_OF_TABLES))
-        self._dock_time = _clamp_setting(Config.DOCK_TIME, config_params.get(Config.DOCK_TIME))
         self._log_save = _clamp_setting(Config.LOG_SAVE, config_params.get(Config.LOG_SAVE))
         self._log_ignore_dock = _clamp_setting(Config.LOG_IGNORE_DOCK, config_params.get(Config.LOG_IGNORE_DOCK))
         self._max_miss_threshold = _clamp_setting(

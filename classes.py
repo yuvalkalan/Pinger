@@ -3,7 +3,7 @@ import ipaddress
 import os
 import threading
 import time
-from tkinter import filedialog as fd, messagebox as msgbox, ttk
+from tkinter import colorchooser, filedialog as fd, messagebox as msgbox, ttk
 from font import *
 from ping import PingSocket
 
@@ -17,10 +17,9 @@ class PingTable(Table):
         self._ping_threads: List[threading.Thread] = []
         self._item_indexes: Dict[str, PingTableLine] = {}
 
-        self._tree.tag_configure(Color.GREEN, background=Color.GREEN)
-        self._tree.tag_configure(Color.YELLOW, background=Color.YELLOW)
-        self._tree.tag_configure(Color.RED, background=Color.RED)
-        self._tree.tag_configure(Color.GRAY, background=Color.GRAY)
+        self._configured_tags = set()
+        for base_color in (Color.GREEN, Color.YELLOW, Color.RED, Color.GRAY):
+            self._ensure_color_tag(base_color)
         self._tree.bind('<Double-Button-1>', self._open_sub_window)
         self._tree.bind('<KeyPress>', self._check_keypress)
 
@@ -163,10 +162,17 @@ class PingTable(Table):
         self.join()
         super(PingTable, self).delete()
 
+    def _ensure_color_tag(self, color):
+        if color and color not in self._configured_tags:
+            self._tree.tag_configure(color, background=color, foreground=text_fg_for_bg(color))
+            self._configured_tags.add(color)
+
     def _submit_updates(self, iid, color, name, ip, status, statistics):
         if not self._tree.exists(iid):
             return
         reshaped_name = hebrew_reshaper(name)
+        if color:
+            self._ensure_color_tag(color)
         tags = [color] if color else []
         self._tree.item(iid, values=[statistics, status, ip, reshaped_name], tags=tags)
 
@@ -240,18 +246,17 @@ class ColorMaster:
             self._prev_non_gray_color = Color.RED
             if self._missed_count > settings.max_miss_threshold:
                 if self._last_change_color != Color.RED:
-                    if self._last_change_color is not None:
-                        log_line = LOG_MODES[self._last_change_color][Color.RED]
+                    log_line = get_log_transition(self._last_change_color, Color.RED)
                     self._last_change_color = Color.RED
         else:
             self._missed_count = 0
             if self._last_change_color is None:
                 self._last_change_color = color
             elif self._last_change_color == Color.RED:
-                log_line = LOG_MODES[Color.RED][color]
+                log_line = get_log_transition(Color.RED, color)
                 self._last_change_color = color
             elif color != self._last_change_color and self._prev_non_gray_color == color:
-                log_line = LOG_MODES[self._last_change_color][color]
+                log_line = get_log_transition(self._last_change_color, color)
                 self._last_change_color = color
             self._prev_non_gray_color = color
 
@@ -282,6 +287,7 @@ class PingTableLine:
         self._check_btn_v = None
         self._check_button = None
         self._data: List[Tuple[str, COLOR]] = []
+        self._configured_text_tags = set()
 
         self._color = ColorMaster()
         self._statistics = Statistics()
@@ -412,16 +418,19 @@ class PingTableLine:
             log_mode = self._color.update(color)
             confirmed_color = self._color.last_change_color
             host_name = self._host_name
-            if color == Color.GREEN:
-                if confirmed_color == Color.GREEN and self._status in (Status.OFFLINE, Status.CALCULATING):
-                    self.status = Status.ONLINE
-                self._statistics += True
-            elif color in (Color.RED, Color.YELLOW):
+            if color in (Color.RED, Color.YELLOW):
                 if self._status == Status.CALCULATING or (
                     self._status == Status.ONLINE and confirmed_color in (Color.RED, Color.YELLOW)
                 ):
                     self.status = Status.OFFLINE
                 self._statistics += False
+            elif color not in (Color.GRAY, None):
+                if confirmed_color not in (Color.RED, Color.YELLOW, Color.GRAY, None) and self._status in (
+                    Status.OFFLINE,
+                    Status.CALCULATING,
+                ):
+                    self.status = Status.ONLINE
+                self._statistics += True
         if log_mode and not (settings.log_ignore_dock and log_mode in (LOG_MODE_Y2R, LOG_MODE_R2Y)):
             log.add(host_name, log_mode)
 
@@ -437,9 +446,10 @@ class PingTableLine:
             win.protocol('WM_DELETE_WINDOW', self.close_window)
 
             text_widget = tk.Text(win, height=6, width=40, state='disabled')
-            text_widget.tag_config(Color.RED, background=Color.RED)
-            text_widget.tag_config(Color.YELLOW, background=Color.YELLOW)
-            text_widget.tag_config(Color.GREEN, background=Color.GREEN)
+            configured = set()
+            for base_color in (Color.RED, Color.YELLOW, Color.GREEN):
+                text_widget.tag_config(base_color, background=base_color, foreground=text_fg_for_bg(base_color))
+                configured.add(base_color)
             vsb = tk.Scrollbar(win, orient='vertical', command=text_widget.yview)
             text_widget.configure(yscrollcommand=vsb.set)
             vsb.pack(side='right', fill='y')
@@ -455,6 +465,7 @@ class PingTableLine:
                 self._vsb = vsb
                 self._check_btn_v = check_btn_v
                 self._check_button = check_button
+                self._configured_text_tags = configured
         win.focus_set()
 
     def close_window(self):
@@ -466,6 +477,7 @@ class PingTableLine:
             self._check_btn_v = None
             self._check_button = None
             self._data = []
+            self._configured_text_tags = set()
         if win is not None and win.winfo_exists():
             win.destroy()
 
@@ -479,9 +491,13 @@ class PingTableLine:
             self._data = []
             text_widget = self._text
             auto_scroll_var = self._check_btn_v
+            configured = self._configured_text_tags
         if text_widget.winfo_exists():
             text_widget.config(state='normal')
             for data, color in pending:
+                if color and color not in configured:
+                    text_widget.tag_config(color, background=color, foreground=text_fg_for_bg(color))
+                    configured.add(color)
                 text_widget.insert(tk.END, data + '\n', color)
             text_widget.config(state='disabled')
             if auto_scroll_var is not None and auto_scroll_var.get():
@@ -496,11 +512,10 @@ class PingTableLine:
         start_pos = log.start_pos
         if self._host_name in start_pos:
             time_stamp, value = start_pos[self._host_name]
-            if value in [LOG_MODE_R2G, LOG_MODE_Y2G]:
-                self._status = Status.ONLINE
-            else:
-                self._status = Status.OFFLINE
-            self._last_status_change = time_stamp
+            is_online = is_online_log_entry(value)
+            if is_online is not None:
+                self._status = Status.ONLINE if is_online else Status.OFFLINE
+                self._last_status_change = time_stamp
 
 
 def _validate_host_and_ip(name: str, ip: str, name_changed=True, ip_changed=True):
@@ -571,22 +586,33 @@ class SettingsWindow:
         self._menu = menu
 
         self._my_window = tk.Toplevel(master)
-        self._my_window.resizable(True, False)
+        self._my_window.resizable(True, True)
         self._my_window.title('Settings')
         self._my_window.grid_columnconfigure(0, weight=1)
         self._my_window.grid_columnconfigure(1, weight=1)
         self._my_window.grid_rowconfigure(0, weight=1)
         self._my_window.protocol('WM_DELETE_WINDOW', self._close_cmd)
-        self._my_window.bind('<Return>', self._submit_cmd)
+        self._my_window.bind('<Return>', self._on_return_key)
         self._my_window.bind('<Escape>', self._close_cmd)
 
         self._start_values = settings.config_params
+        self._start_color_thresholds = settings.color_thresholds
 
-        self._param_frame = tk.Frame(self._my_window, bg=Color.BLACK)
+        self._notebook = ttk.Notebook(self._my_window)
+        self._notebook.grid(row=0, column=0, columnspan=2, sticky=tk.NSEW)
+
+        # Tab 1: General settings
+        self._general_tab = tk.Frame(self._notebook)
+        self._general_tab.grid_columnconfigure(0, weight=1)
+        self._general_tab.grid_columnconfigure(1, weight=1)
+        self._general_tab.grid_rowconfigure(0, weight=1)
+        self._notebook.add(self._general_tab, text='General')
+
+        self._param_frame = tk.Frame(self._general_tab, bg=Color.BLACK)
         self._param_frame.grid(row=0, column=0, sticky=tk.NSEW)
         self._param_frame.grid_columnconfigure(0, weight=1)
 
-        self._value_frame = tk.Frame(self._my_window, bg=Color.BLACK)
+        self._value_frame = tk.Frame(self._general_tab, bg=Color.BLACK)
         self._value_frame.grid(row=0, column=1, sticky=tk.NSEW)
         self._value_frame.grid_columnconfigure(0, weight=1)
 
@@ -608,6 +634,63 @@ class SettingsWindow:
             param_value.draw(padx=2, pady=2, sticky=tk.EW)
             self._items[key] = param_value
 
+        # Tab 2: Dynamic color thresholds
+        self._colors_tab = tk.Frame(self._notebook)
+        self._colors_tab.grid_columnconfigure(0, weight=1)
+        self._colors_tab.grid_rowconfigure(1, weight=1)
+        self._notebook.add(self._colors_tab, text='Colors')
+
+        tk.Label(
+            self._colors_tab,
+            text='Red is hardcoded for missed pings (no response).',
+            anchor='w',
+        ).grid(row=0, column=0, padx=4, pady=(4, 2), sticky=tk.EW)
+
+        tree_frame = tk.Frame(self._colors_tab)
+        tree_frame.grid(row=1, column=0, padx=4, pady=2, sticky=tk.NSEW)
+        tree_frame.grid_columnconfigure(0, weight=1)
+        tree_frame.grid_rowconfigure(0, weight=1)
+
+        self._color_tree = ttk.Treeview(tree_frame, columns=('Color', 'min threshold'), show='headings', height=6)
+        self._color_tree.heading('Color', text='Color')
+        self._color_tree.heading('min threshold', text='min threshold')
+        self._color_tree.column('Color', anchor='center', width=140)
+        self._color_tree.column('min threshold', anchor='center', width=140)
+        self._color_tree.grid(row=0, column=0, sticky=tk.NSEW)
+        self._color_tree.bind('<<TreeviewSelect>>', self._on_color_select)
+
+        color_vsb = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self._color_tree.yview)
+        self._color_tree.configure(yscrollcommand=color_vsb.set)
+        color_vsb.grid(row=0, column=1, sticky='ns')
+
+        editor_frame = tk.Frame(self._colors_tab)
+        editor_frame.grid(row=2, column=0, padx=4, pady=4, sticky=tk.EW)
+        editor_frame.grid_columnconfigure(1, weight=1)
+        editor_frame.grid_columnconfigure(4, weight=1)
+
+        tk.Label(editor_frame, text='Color:').grid(row=0, column=0, padx=(0, 4), sticky=tk.W)
+        self._color_entry = tk.Entry(editor_frame, font=(DEF_TEXT_FONT, Default.TEXT_SIZE))
+        self._color_entry.grid(row=0, column=1, padx=2, sticky=tk.EW)
+        self._pick_color_btn = tk.Button(editor_frame, text='pick...', command=self._pick_color_cmd)
+        self._pick_color_btn.grid(row=0, column=2, padx=(2, 8))
+
+        tk.Label(editor_frame, text='min threshold:').grid(row=0, column=3, padx=(0, 4), sticky=tk.W)
+        min_t, max_t = COLOR_THRESHOLD_RANGE
+        self._threshold_input = IntInputBox(editor_frame, '0', (0, 4), min_t, max_t)
+        self._threshold_input.draw(padx=2, sticky=tk.EW)
+
+        color_btns = tk.Frame(editor_frame)
+        color_btns.grid(row=1, column=0, columnspan=5, pady=(6, 0), sticky=tk.EW)
+        for col_idx in range(3):
+            color_btns.grid_columnconfigure(col_idx, weight=1)
+        tk.Button(color_btns, text='add', command=self._add_color_cmd).grid(row=0, column=0, padx=2, sticky=tk.EW)
+        tk.Button(color_btns, text='update', command=self._update_color_cmd).grid(row=0, column=1, padx=2, sticky=tk.EW)
+        tk.Button(color_btns, text='remove', command=self._remove_color_cmd).grid(row=0, column=2, padx=2, sticky=tk.EW)
+
+        self._working_colors: List[Tuple[str, int]] = list(settings.color_thresholds)
+        self._color_tree_tags = set()
+        self._refresh_color_tree()
+
         self._buttons_frame = tk.Frame(self._my_window)
         self._buttons_frame.grid(row=1, column=0, columnspan=2, sticky=tk.NSEW)
         self._buttons_frame.grid_columnconfigure(0, weight=1)
@@ -621,8 +704,97 @@ class SettingsWindow:
         self._reset_btn = Button(self._buttons_frame, 'reset', (0, 2), self._reset_cmd)
         self._reset_btn.draw(sticky=tk.EW)
 
+    def _on_return_key(self, event=None):
+        if self._notebook.index(self._notebook.select()) == 0:
+            self._submit_cmd(event)
+
+    def _refresh_color_tree(self):
+        self._working_colors.sort(key=lambda item: item[1])
+        for item_id in self._color_tree.get_children():
+            self._color_tree.delete(item_id)
+        for idx, (color_hex, min_thresh) in enumerate(self._working_colors):
+            if color_hex not in self._color_tree_tags:
+                self._color_tree.tag_configure(
+                    color_hex, background=color_hex, foreground=text_fg_for_bg(color_hex)
+                )
+                self._color_tree_tags.add(color_hex)
+            self._color_tree.insert(
+                '', tk.END, iid=str(idx), values=(color_display_name(color_hex), min_thresh), tags=(color_hex,)
+            )
+
+    def _on_color_select(self, _=None):
+        sel = self._color_tree.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if 0 <= idx < len(self._working_colors):
+            color_hex, min_thresh = self._working_colors[idx]
+            self._color_entry.delete(0, tk.END)
+            self._color_entry.insert(0, color_display_name(color_hex))
+            self._threshold_input._set_text(str(min_thresh))
+
+    def _pick_color_cmd(self):
+        current = normalize_color(self._color_entry.get(), tk_widget=self._my_window)
+        _, hex_color = colorchooser.askcolor(color=current, parent=self._my_window)
+        if hex_color:
+            self._color_entry.delete(0, tk.END)
+            self._color_entry.insert(0, color_display_name(hex_color))
+
+    def _validate_color_entry(self, exclude_idx=None) -> Optional[Tuple[str, int]]:
+        norm_color = normalize_color(self._color_entry.get(), tk_widget=self._my_window)
+        if norm_color is None:
+            msgbox.showerror('Error!', 'Invalid color! Enter a color name (e.g. orange) or #RRGGBB hex.', parent=self._my_window)
+            return None
+        if norm_color == Color.RED:
+            msgbox.showerror('Error!', 'Red is hardcoded for missed pings!', parent=self._my_window)
+            return None
+        if norm_color == Color.GRAY:
+            msgbox.showerror('Error!', 'Gray is reserved for paused hosts!', parent=self._my_window)
+            return None
+        thresh = self._threshold_input.value
+        if thresh is None:
+            msgbox.showerror('Error!', 'Please provide a min threshold!', parent=self._my_window)
+            return None
+        for i, (_, existing_thresh) in enumerate(self._working_colors):
+            if i != exclude_idx and existing_thresh == thresh:
+                msgbox.showerror('Error!', f'A color with min threshold {thresh} already exists!', parent=self._my_window)
+                return None
+        return norm_color, thresh
+
+    def _add_color_cmd(self):
+        validated = self._validate_color_entry()
+        if validated is None:
+            return
+        self._working_colors.append(validated)
+        self._refresh_color_tree()
+
+    def _update_color_cmd(self):
+        sel = self._color_tree.selection()
+        if not sel:
+            msgbox.showerror('Error!', 'Select a color row to update!', parent=self._my_window)
+            return
+        idx = int(sel[0])
+        validated = self._validate_color_entry(exclude_idx=idx)
+        if validated is None:
+            return
+        self._working_colors[idx] = validated
+        self._refresh_color_tree()
+
+    def _remove_color_cmd(self):
+        sel = self._color_tree.selection()
+        if not sel:
+            return
+        if len(self._working_colors) <= 1:
+            msgbox.showerror('Error!', 'At least one color threshold is required!', parent=self._my_window)
+            return
+        idx = int(sel[0])
+        if 0 <= idx < len(self._working_colors):
+            self._working_colors.pop(idx)
+            self._refresh_color_tree()
+
     def _close_cmd(self, *_):
         settings.config_params = self._start_values
+        settings.color_thresholds = self._start_color_thresholds
         self._on_exit()
 
     def _submit_cmd(self, *_):
@@ -630,7 +802,7 @@ class SettingsWindow:
         for key in new_settings:
             if new_settings[key] is None:
                 new_settings[key] = DEFAULT_SETTINGS[key]
-        settings.set_settings(new_settings)
+        settings.set_settings(new_settings, color_thresholds=self._working_colors)
         self._menu.set_num_of_table(settings.num_of_tables)
         self._on_exit()
 
@@ -641,7 +813,8 @@ class SettingsWindow:
 
     def _on_exit(self):
         self._menu.settings_closed()
-        self._my_window.destroy()
+        if self._my_window.winfo_exists():
+            self._my_window.destroy()
 
     def _set_text_size(self):
         val = self._items[Config.TEXT_SIZE].value
@@ -1070,10 +1243,7 @@ def pinger_thread(table_line: PingTableLine, identifier=None):
                 answer, rtt = f'Socket error: {e}', None
             if answer is None:
                 continue
-            if rtt is not None:
-                color = Color.YELLOW if rtt < settings.dock_time else Color.GREEN
-            else:
-                color = Color.RED
+            color = settings.get_color_for_rtt(rtt)
             time_str = datetime.datetime.now().strftime('%d.%m.%Y %H:%M:%S')
             table_line.add_data(f'{time_str} -> {answer}', color)
             table_line.update_line(color)
