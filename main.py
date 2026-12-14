@@ -11,10 +11,13 @@ import sys
 
 
 def do_quit(root, tables, main_menu):
+    if not settings.running:
+        return
     if ask_for_save(tables, main_menu):
+        main_menu.close_child_windows()
         settings.running = False
         for table in tables:
-            table.join()
+            table.delete()
         root.destroy()
 
 

@@ -17,19 +17,23 @@ def is_english(char):
 def move_punctuations(s: str):
     if not s:
         return s
+    punct_and_space = string.punctuation + ' '
     start_spaces = ''
-    end_spaces = ''
     for char in s:
-        if char in string.punctuation + ' ':
+        if char in punct_and_space:
             start_spaces += char
         else:
             break
-    for char in s[::-1]:
-        if char in string.punctuation + ' ':
+    if len(start_spaces) == len(s):
+        return s[::-1]
+    end_spaces = ''
+    for char in reversed(s):
+        if char in punct_and_space:
             end_spaces += char
         else:
             break
-    return end_spaces + s.lstrip(start_spaces).rstrip(end_spaces) + start_spaces
+    middle = s[len(start_spaces):len(s) - len(end_spaces)]
+    return end_spaces + middle + start_spaces
 
 
 def hebrew_reshaper(text):

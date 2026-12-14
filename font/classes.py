@@ -5,16 +5,18 @@ import tkinter as tk
 
 class Text:
     def __init__(self, master: tk.Misc, text: str, pos, color=DEF_TEXT_COLOR, bg_color=DEF_TEXT_BG_COLOR,
-                 size=Default.TEXT_SIZE):
+                 size=Default.TEXT_SIZE, create_widget=True):
         self._text = text
         self._color = color
         self._pos = pos
         self._bg_color = bg_color
         self._bg_color_changed = False
         self._font = (DEF_TEXT_FONT, size)
-        self._widget = tk.Entry(master, fg=color, readonlybackground=bg_color, font=self._font, bd=0)
-        self._widget.insert(0, text)
-        self._widget.config(state='readonly')
+        self._widget = None
+        if create_widget:
+            self._widget = tk.Entry(master, fg=color, readonlybackground=bg_color, font=self._font, bd=0)
+            self._widget.insert(0, text)
+            self._widget.config(state='readonly')
         self._is_dead = False
 
     def draw(self, **kwargs):
@@ -64,7 +66,7 @@ class Text:
 class Button(Text):
     def __init__(self, master: tk.Misc, text: str, pos, func, color=DEF_TEXT_COLOR, bg_color=DEF_TEXT_BG_COLOR,
                  size=Default.TEXT_SIZE):
-        super(Button, self).__init__(master, text, pos, color, bg_color, size)
+        super(Button, self).__init__(master, text, pos, color, bg_color, size, create_widget=False)
         self._func = func
         self._widget = tk.Button(master, text=text, fg=color, bg=bg_color, command=func, font=self._font)
 
@@ -72,7 +74,7 @@ class Button(Text):
 class Inputbox(Text):
     def __init__(self, master: tk.Misc, text: str, pos, color=Color.BLACK, bg_color=DEF_TEXT_BG_COLOR,
                  size=Default.TEXT_SIZE):
-        super(Inputbox, self).__init__(master, text, pos, color, bg_color, size)
+        super(Inputbox, self).__init__(master, text, pos, color, bg_color, size, create_widget=False)
         self._widget = tk.Entry(master, fg=Color.GRAY, bg=bg_color, font=self._font)
         self._widget.insert(0, text)
         self._changed = False
@@ -89,6 +91,12 @@ class Inputbox(Text):
         self._widget.insert(0, self._text)
         self._widget.config(foreground=Color.GRAY)
         self._changed = False
+
+    def set_value(self, value: str):
+        self._widget.delete(0, tk.END)
+        self._widget.insert(0, value)
+        self._widget.config(foreground=self._color)
+        self._changed = True
 
     @property
     def value(self):
@@ -131,9 +139,15 @@ class Table:
         self._master.after(0, self.set_size)
 
     def set_size(self):
+        if not self._tree.winfo_exists():
+            return
         length = self._tree.winfo_width()
+        if length <= 1:
+            self._master.after(50, self.set_size)
+            return
+        col_width = max(length // len(self._titles), 20)
         for title in self._titles:
-            self._tree.column(title, width=length // 4)
+            self._tree.column(title, width=col_width)
 
     @property
     def have_changed(self):
@@ -152,8 +166,13 @@ class Table:
         return self._tree.selection()
 
     def _popup_menu(self, event):
+        clicked = self._tree.identify_row(event.y)
+        if clicked and clicked not in self.selection:
+            self._tree.selection_set((clicked,))
         iids = self.selection
         children = self.children
+        if not children or not iids:
+            return
         first, last = children[0], children[-1]
         self._menu.entryconfig('forward', state='disable' if first in iids else 'normal')
         self._menu.entryconfig('backward', state='disable' if last in iids else 'normal')
@@ -176,9 +195,10 @@ class Table:
     def _forward_cmd(self):
         iids = self.selection
         children = self.children
+        if not iids or not children or children[0] in iids:
+            return
         new = []
-        if iids:
-            self._have_changed = True
+        self._have_changed = True
         for iid in iids:
             for i, child in enumerate(children):
                 if iid == child:
@@ -189,9 +209,10 @@ class Table:
     def _backward_cmd(self):
         iids = self.selection[::-1]
         children = self.children
+        if not iids or not children or children[-1] in iids:
+            return
         new = []
-        if iids:
-            self._have_changed = True
+        self._have_changed = True
         for iid in iids:
             for i, child in enumerate(children):
                 if iid == child:
@@ -204,19 +225,22 @@ class Table:
 
     def delete(self):
         self._master.remove(self._frame)
+        self._frame.destroy()
 
 
 class FloatInputBox(Text):
     def __init__(self, master: tk.Misc, text: str, pos, from_, to, jump_by=1, color=Color.BLACK,
-                 bg_color=DEF_TEXT_BG_COLOR, size=Default.TEXT_SIZE, on_change: Optional[Callable] = None):
-        super(FloatInputBox, self).__init__(master, text, pos, color, bg_color, size)
+                 bg_color=DEF_TEXT_BG_COLOR, size=Default.TEXT_SIZE, on_change: Optional[Callable] = None,
+                 create_widget=True):
+        super(FloatInputBox, self).__init__(master, text, pos, color, bg_color, size, create_widget=False)
         self._from = from_
         self._to = to
-        validate_cmd = (master.register(self.validate), '%d', '%i', '%P', '%s', '%S', '%v', '%V', '%W')
-        self._widget = tk.Spinbox(master, from_=from_, to=to, increment=jump_by, fg=color, font=self._font, bd=0,
-                                  bg=bg_color, validate='key', validatecommand=validate_cmd, wrap=True,
-                                  command=on_change)
-        self._set_text(text)
+        if create_widget:
+            validate_cmd = (master.register(self.validate), '%d', '%i', '%P', '%s', '%S', '%v', '%V', '%W')
+            self._widget = tk.Spinbox(master, from_=from_, to=to, increment=jump_by, fg=color, font=self._font, bd=0,
+                                      bg=bg_color, validate='key', validatecommand=validate_cmd, wrap=True,
+                                      command=on_change)
+            self._set_text(text)
 
     def validate(self, action, index, value_if_allowed: str, prior_value, text, validation_type, trigger_type,
                  widget_name):
@@ -241,8 +265,9 @@ class FloatInputBox(Text):
 
 class IntInputBox(FloatInputBox):
     def __init__(self, master: tk.Misc, text: str, pos, from_, to, jump_by=1, color=Color.BLACK,
-                 bg_color=DEF_TEXT_BG_COLOR, size=Default.TEXT_SIZE, on_change=None):
-        super(IntInputBox, self).__init__(master, text, pos, from_, to, jump_by, color, bg_color, size, on_change)
+                 bg_color=DEF_TEXT_BG_COLOR, size=Default.TEXT_SIZE, on_change=None, create_widget=True):
+        super(IntInputBox, self).__init__(master, text, pos, from_, to, jump_by, color, bg_color, size, on_change,
+                                          create_widget=create_widget)
 
     def validate(self, action, index, value_if_allowed: str, prior_value, text, validation_type, trigger_type,
                  widget_name):
@@ -264,17 +289,22 @@ class IntInputBox(FloatInputBox):
 class BoolInputBox(IntInputBox):
     def __init__(self, master: tk.Misc, text: str, pos, color=Color.BLACK, bg_color=DEF_TEXT_BG_COLOR,
                  size=Default.TEXT_SIZE, on_change=None):
-        super(IntInputBox, self).__init__(master, text, pos, None, None, 1, color, bg_color, size, on_change)
-        self._values = ['True', 'False']
-        self._widget.config(values=self._values)
+        super(BoolInputBox, self).__init__(master, text, pos, None, None, 1, color, bg_color, size, on_change,
+                                           create_widget=False)
+        self._values = ('True', 'False')
+        self._widget = tk.Spinbox(master, values=self._values, fg=color, font=self._font, bd=0,
+                                  bg=bg_color, wrap=True, command=on_change)
         self._set_text(text)
+
+    def _set_text(self, text: str):
+        self._widget.config(state='normal')
+        self._widget.delete(0, tk.END)
+        self._widget.insert(0, text if text in self._values else 'False')
+        self._widget.config(state='readonly')
 
     def validate(self, action, index, value_if_allowed: str, prior_value, text, validation_type, trigger_type,
                  widget_name):
-        if value_if_allowed:
-            if value_if_allowed not in ['True', 'False']:
-                return False
-        return True
+        return value_if_allowed in self._values
 
     @property
     def value(self):

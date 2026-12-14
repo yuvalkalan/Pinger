@@ -60,6 +60,6 @@ MODIFIER_KEYS = {Modifiers.SHIFT: 1,
                  Modifiers.SCROLL_LOCK: 32,
                  Modifiers.MOUSE_LEFT: 256,
                  Modifiers.MOUSE_MID: 512,
-                 Modifiers.MOUSE_RIGHT: 1048,
+                 Modifiers.MOUSE_RIGHT: 1024,
                  Modifiers.LEFT_ALT: 131072,
                  Modifiers.RIGHT_ALT: 131080}

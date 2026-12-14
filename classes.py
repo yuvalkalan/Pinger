@@ -1,14 +1,17 @@
-from font import *
-from tkinter import filedialog as fd, messagebox as msgbox, ttk
+from collections import deque
+import ipaddress
+import os
 import threading
 import time
+from tkinter import filedialog as fd, messagebox as msgbox, ttk
+from font import *
 from ping import PingSocket
 
 
 class PingTable(Table):
     def __init__(self, master: tk.PanedWindow, pos, tables, table_index):
         super(PingTable, self).__init__(master, ('(%) סטטיסטיקה', 'סטטוס', 'כתובת היעד', 'שם היעד'), pos)
-        self._master.after(0, self._check_pingers)
+        self._alive = True
         self._tables: List[PingTable] = tables
         self._table_index = table_index
         self._ping_threads: List[threading.Thread] = []
@@ -24,30 +27,53 @@ class PingTable(Table):
         self._menu.add_command(label='pause/resume', command=self._pause_cmd)
         self._menu.add_command(label='edit', command=self._edit_cmd)
         self._menu.add_command(label='move table', command=self._move_table_cmd)
+        self._after_id = self._master.after(0, self._check_pingers)
 
     def _popup_menu(self, event):
+        clicked = self._tree.identify_row(event.y)
+        if clicked and clicked not in self.selection:
+            self._tree.selection_set((clicked,))
         iids = self.selection
+        if not self.children or not iids:
+            return
         self._menu.entryconfig('edit', state='disable' if len(iids) != 1 else 'normal')
+        self._menu.entryconfig('move table', state='disable' if len(self._tables) <= 1 else 'normal')
         super(PingTable, self)._popup_menu(event)
 
     def _pause_cmd(self):
         for iid in self.selection:
-            self._item_indexes[iid].pause = not self._item_indexes[iid].pause
+            if iid in self._item_indexes:
+                self._item_indexes[iid].pause = not self._item_indexes[iid].pause
 
-    def _edit_cmd(self):
-        EditRow(self._master, self._item_indexes[self.selection[0]])
+    def _mark_changed(self):
         self._have_changed = True
 
+    def _edit_cmd(self):
+        if len(self.selection) == 1 and self.selection[0] in self._item_indexes:
+            EditRow(self._master, self._item_indexes[self.selection[0]], on_save=self._mark_changed)
+
     def _move_table_cmd(self):
+        if len(self._tables) <= 1 or not self.selection:
+            return
+        target_table = self._tables[(self._table_index + 1) % len(self._tables)]
         for item in self.selection:
-            line = self._item_indexes[item]
-            self._tables[(self._table_index + 1) % len(self._tables)].add((line.host_name, line.ip_address))
+            if item in self._item_indexes:
+                line = self._item_indexes[item]
+                target_table.add((line.host_name, line.ip_address))
         self._remove_cmd()
 
     def _remove_cmd(self):
-        for iid in self.selection:
-            self._tree.delete(iid)
-            self._item_indexes.pop(iid).kill()
+        selection = self.selection
+        if not selection:
+            return
+        for iid in selection:
+            if self._tree.exists(iid):
+                self._tree.delete(iid)
+            line = self._item_indexes.pop(iid, None)
+            if line is not None:
+                line.close_window()
+                line.kill()
+        self._ping_threads = [t for t in self._ping_threads if t.is_alive()]
         self._have_changed = True
 
     def _switch_pos(self, first, second):
@@ -60,30 +86,34 @@ class PingTable(Table):
         pressed_keys = check_keyboard(event)
         if not pressed_keys[Modifiers.CTRL]:
             iids = self.selection
-            if len(iids) == 1:
+            if len(iids) == 1 and iids[0] in self._item_indexes:
                 line = self._item_indexes[iids[0]]
                 line.create_window()
 
     def _check_keypress(self, event: tk.Event):
         pressed_keys = check_keyboard(event)
         key_code = event.keycode
-        if key_code == Keycodes.A:
-            if pressed_keys[Modifiers.CTRL]:
-                self._tree.selection_set(self.children)
-        elif key_code == Keycodes.ESCAPE:
+        if key_code == Keycodes.A and pressed_keys[Modifiers.CTRL]:
+            self._tree.selection_set(self.children)
+            return 'break'
+        if key_code == Keycodes.ESCAPE:
             self._tree.selection_set([])
-        elif key_code == Keycodes.DELETE:
+            return 'break'
+        if key_code == Keycodes.DELETE:
             self._remove_cmd()
-        elif key_code in [Keycodes.UP, Keycodes.DOWN]:
+            return 'break'
+        if key_code in (Keycodes.UP, Keycodes.DOWN):
+            children = self.children
+            if not children:
+                return 'break'
             selection = [item for item in self.selection]
             if selection:
                 if pressed_keys[Modifiers.SHIFT]:
-                    if key_code == Keycodes.UP and self.children[0] not in selection:
+                    if key_code == Keycodes.UP and children[0] not in selection:
                         self._forward_cmd()
-                    elif key_code == Keycodes.DOWN and self.children[-1] not in selection:
+                    elif key_code == Keycodes.DOWN and children[-1] not in selection:
                         self._backward_cmd()
                 else:
-                    children = self.children
                     top_most = selection[0]
                     for i, child in enumerate(children):
                         if child == top_most:
@@ -92,50 +122,70 @@ class PingTable(Table):
                             self._tree.selection_set(new_selection)
                             self._tree.see(new_selection)
                             break
+            return 'break'
 
     def add(self, host_and_ip_address):
         name, ip = host_and_ip_address
         if name and ip:
-            iid = super(PingTable, self).add(['?%', Status.CALCULATING, ip, hebrew_reshaper(name)])
+            self._ping_threads = [t for t in self._ping_threads if t.is_alive()]
+            iid = super(PingTable, self).add(['???%', Status.CALCULATING, ip, hebrew_reshaper(name)])
             new_line = PingTableLine(self._master, self, name, ip, iid)
             self._item_indexes[iid] = new_line
 
             self._have_changed = True
-            thread = threading.Thread(target=pinger_thread,
-                                      args=[new_line, (self._table_index+1) * 1000 + len(self._ping_threads)])
+            thread = threading.Thread(target=pinger_thread, args=(new_line,), daemon=True)
             self._ping_threads.append(thread)
             thread.start()
 
     def join(self):
-        for thread in self._ping_threads:
+        for thread in list(self._ping_threads):
             thread.join()
+        self._ping_threads.clear()
 
     def reset(self):
-        for line in self._item_indexes.values():
+        for line in list(self._item_indexes.values()):
+            line.close_window()
             line.kill()
         for i in self.children:
             self._tree.delete(i)
         self._item_indexes = {}
+        self._ping_threads = [t for t in self._ping_threads if t.is_alive()]
+
+    def delete(self):
+        self._alive = False
+        if self._after_id is not None:
+            try:
+                self._master.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+        self.reset()
+        self.join()
+        super(PingTable, self).delete()
 
     def _submit_updates(self, iid, color, name, ip, status, statistics):
-        children = self.children
-        self._tree.delete(iid)
-        name = hebrew_reshaper(name)
-        self._tree.insert('', children.index(iid), iid=iid, values=[statistics, status, ip, name], tags=[color])
+        if not self._tree.exists(iid):
+            return
+        reshaped_name = hebrew_reshaper(name)
+        tags = [color] if color else []
+        self._tree.item(iid, values=[statistics, status, ip, reshaped_name], tags=tags)
 
     def _check_pingers(self):
+        if not self._alive or not self._tree.winfo_exists():
+            return
         log.update()
-        selection = self.selection
-        for iid in self._item_indexes:
-            line = self._item_indexes[iid]
+        for line in list(self._item_indexes.values()):
             self._submit_updates(*line.values)
             line.add_data_to_window()
-        self._tree.selection_set(selection)
-        self._master.after(settings.ping_sleep_timer, self._check_pingers)
+        self._after_id = self._master.after(settings.ping_sleep_timer, self._check_pingers)
 
     @property
     def items(self):
-        return [(line.host_name, line.ip_address) for line in self._item_indexes.values()]
+        return [
+            (self._item_indexes[iid].host_name, self._item_indexes[iid].ip_address)
+            for iid in self.children
+            if iid in self._item_indexes
+        ]
 
     def move_table_cmd(self):
         self._tree.selection_set(self.children)
@@ -144,23 +194,19 @@ class PingTable(Table):
 
 class Statistics:
     def __init__(self):
-        self._values = []
-        self._index = 0
         self._capacity = settings.statistics_capacity
+        self._values = deque(maxlen=self._capacity)
 
     def __iadd__(self, other):
         value = 1 if other else 0
         if self._capacity_changed:
-            self._values = []
-            self._index = 0
-        if len(self._values) < self._capacity:
-            self._values.append(value)
-        else:
-            self._values[self._index] = value
-            self._index = (self._index + 1) % len(self._values)
+            self._values = deque(self._values, maxlen=self._capacity)
+        self._values.append(value)
         return self
 
     def __float__(self):
+        if not self._values:
+            return 0.0
         return round((sum(self._values) / len(self._values)), 2)
 
     @property
@@ -184,6 +230,8 @@ class ColorMaster:
 
     def update(self, color):
         self.color = color
+        if color == Color.GRAY:
+            return None
         log_line = None
         if self._is_changed:
             if self._last_change_color and self.color:
@@ -216,6 +264,8 @@ class PingTableLine:
         self._host_name = host_name
         self._ip_address = ip_address
         self._iid = iid
+        self._lock = threading.RLock()
+        self._wake_event = threading.Event()
 
         self._my_window: Optional[tk.Toplevel] = None
         self._text: Optional[tk.Text] = None
@@ -234,136 +284,206 @@ class PingTableLine:
 
     @property
     def _have_window(self):
-        return self._my_window is not None
+        with self._lock:
+            return self._my_window is not None
 
     @property
     def _have_data(self):
-        return self._data != []
+        with self._lock:
+            return bool(self._data)
 
     @property
     def host_name(self):
-        return self._host_name
+        with self._lock:
+            return self._host_name
 
     @host_name.setter
     def host_name(self, value):
-        self._host_name = value
+        with self._lock:
+            self._host_name = value
+            win = self._my_window
+            ip = self._ip_address
+        if win is not None and win.winfo_exists():
+            win.title(f'({ip}) {hebrew_reshaper(value)}')
 
     @property
     def ip_address(self):
-        return self._ip_address
+        with self._lock:
+            return self._ip_address
 
     @ip_address.setter
     def ip_address(self, value):
-        self._ip_address = value
-        self._color = ColorMaster()
-        self._statistics = Statistics()
-        self._status = Status.CALCULATING
-        self._last_status_change = None
+        with self._lock:
+            if value == self._ip_address:
+                return
+            self._ip_address = value
+            self._color = ColorMaster()
+            self._statistics = Statistics()
+            self._status = Status.CALCULATING
+            self._last_status_change = None
+            win = self._my_window
+            host = self._host_name
+        if win is not None and win.winfo_exists():
+            win.title(f'({value}) {hebrew_reshaper(host)}')
 
     @property
     def status(self):
-        if not self._last_status_change:
-            return '--.-- --:--'
-        if self._status is Status.CALCULATING:
-            return Status.CALCULATING
-        return self._last_status_change.strftime('%d.%m %H:%M')
+        with self._lock:
+            if self._pause:
+                return Status.PAUSED
+            if self._status == Status.CALCULATING:
+                return Status.CALCULATING
+            if not self._last_status_change:
+                return '--.-- --:--'
+            return self._last_status_change.strftime('%d.%m %H:%M')
 
     @status.setter
     def status(self, status):
-        if not self._last_status_change and status is Status.OFFLINE:
-            return
-        if self._status != status:
-            self._status = status
-            self._last_status_change = datetime.datetime.now()
+        with self._lock:
+            if not self._last_status_change and status == Status.OFFLINE:
+                self._status = Status.OFFLINE
+                return
+            if self._status != status:
+                self._status = status
+                self._last_status_change = datetime.datetime.now()
 
     @property
     def statistics(self):
-        return self._statistics.value
+        with self._lock:
+            return self._statistics.value
 
     @property
     def is_alive(self):
-        return self._is_alive
+        with self._lock:
+            return self._is_alive
 
     @property
     def values(self):
-        return self._iid, self._color.color, self._host_name, self._ip_address, self.status, self.statistics
+        with self._lock:
+            return self._iid, self._color.color, self._host_name, self._ip_address, self.status, self.statistics
 
     @property
     def pause(self):
-        return self._pause
+        with self._lock:
+            return self._pause
 
     @pause.setter
     def pause(self, pause):
-        self._pause = pause
+        with self._lock:
+            self._pause = pause
+        self._wake_event.set()
 
     @property
     def iid(self):
-        return self._iid
+        with self._lock:
+            return self._iid
 
     @iid.setter
     def iid(self, iid):
-        self._iid = iid
+        with self._lock:
+            self._iid = iid
+
+    def wait_interruptible(self, seconds):
+        deadline = time.monotonic() + max(0.0, seconds)
+        while settings.running and self.is_alive:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if self._wake_event.wait(min(0.05, remaining)):
+                self._wake_event.clear()
+                break
 
     def add_data(self, data, color):
-        if self._have_window:
-            self._data.append((data, color))
+        with self._lock:
+            if self._my_window is not None:
+                self._data.append((data, color))
 
     def update_line(self, color):
-        # add line to log
-        log_mode = self._color.update(color)
-        if log_mode and not (settings.log_ignore_dock and log_mode in [LOG_MODE_Y2R, LOG_MODE_R2Y]):
-            log.add(self.host_name, log_mode)
-        # change color and status
-        if color == Color.GREEN:
-            if self._status == Status.OFFLINE or Status.CALCULATING:
-                self.status = Status.ONLINE
-            self._statistics += True
-        elif color in [Color.RED, Color.YELLOW]:
-            if self._status == Status.ONLINE or Status.CALCULATING:
-                self.status = Status.OFFLINE
-            self._statistics += False
-        else:
-            self.status = Status.PAUSED
+        with self._lock:
+            log_mode = self._color.update(color)
+            host_name = self._host_name
+            if color == Color.GREEN:
+                if self._status in (Status.OFFLINE, Status.CALCULATING):
+                    self.status = Status.ONLINE
+                self._statistics += True
+            elif color in (Color.RED, Color.YELLOW):
+                if self._status in (Status.ONLINE, Status.CALCULATING):
+                    self.status = Status.OFFLINE
+                self._statistics += False
+        if log_mode and not (settings.log_ignore_dock and log_mode in (LOG_MODE_Y2R, LOG_MODE_R2Y)):
+            log.add(host_name, log_mode)
 
     def create_window(self):
-        if not self._have_window:
-            self._my_window = tk.Toplevel(self._root)
-            self._my_window.geometry('750x250')
-            self._my_window.title(f'({self.ip_address}) {hebrew_reshaper(self.host_name)}')
-            self._my_window.protocol('WM_DELETE_WINDOW', self.close_window)
+        with self._lock:
+            win = self._my_window
+            ip = self._ip_address
+            host = self._host_name
+        if win is None or not win.winfo_exists():
+            win = tk.Toplevel(self._root)
+            win.geometry('750x250')
+            win.title(f'({ip}) {hebrew_reshaper(host)}')
+            win.protocol('WM_DELETE_WINDOW', self.close_window)
 
-            self._text = tk.Text(self._my_window, height=6, width=40)
-            self._text.tag_config(Color.RED, background=Color.RED)
-            self._text.tag_config(Color.YELLOW, background=Color.YELLOW)
-            self._text.tag_config(Color.GREEN, background=Color.GREEN)
-            self._vsb = tk.Scrollbar(self._my_window, orient='vertical', command=self._text.yview)
-            self._text.configure(yscrollcommand=self._vsb.set)
-            self._vsb.pack(side='right', fill='y')
-            self._text.pack(side='left', fill='both', expand=True)
-            self._check_btn_v = tk.IntVar()
-            self._check_button = tk.Checkbutton(self._my_window, text='auto scroll', variable=self._check_btn_v)
-            self._check_button.select()
-            self._check_button.pack(side=tk.TOP)
-        self._my_window.focus_set()
+            text_widget = tk.Text(win, height=6, width=40, state='disabled')
+            text_widget.tag_config(Color.RED, background=Color.RED)
+            text_widget.tag_config(Color.YELLOW, background=Color.YELLOW)
+            text_widget.tag_config(Color.GREEN, background=Color.GREEN)
+            vsb = tk.Scrollbar(win, orient='vertical', command=text_widget.yview)
+            text_widget.configure(yscrollcommand=vsb.set)
+            vsb.pack(side='right', fill='y')
+            text_widget.pack(side='left', fill='both', expand=True)
+            check_btn_v = tk.IntVar()
+            check_button = tk.Checkbutton(win, text='auto scroll', variable=check_btn_v)
+            check_button.select()
+            check_button.pack(side=tk.TOP)
+
+            with self._lock:
+                self._my_window = win
+                self._text = text_widget
+                self._vsb = vsb
+                self._check_btn_v = check_btn_v
+                self._check_button = check_button
+        win.focus_set()
 
     def close_window(self):
-        self._my_window.destroy()
-        self._my_window = None
-        self._data = []
+        with self._lock:
+            win = self._my_window
+            self._my_window = None
+            self._text = None
+            self._vsb = None
+            self._check_btn_v = None
+            self._check_button = None
+            self._data = []
+        if win is not None and win.winfo_exists():
+            win.destroy()
 
     def add_data_to_window(self):
-        while self._have_data:
-            data, color = self._data.pop(0)
-            self._text.insert(tk.END, data + '\n', color)
-            if self._check_btn_v.get():
-                self._text.see(tk.END)
+        with self._lock:
+            if self._my_window is None or self._text is None or not self._data:
+                if self._my_window is None:
+                    self._data = []
+                return
+            pending = self._data
+            self._data = []
+            text_widget = self._text
+            auto_scroll_var = self._check_btn_v
+        if text_widget.winfo_exists():
+            text_widget.config(state='normal')
+            for data, color in pending:
+                text_widget.insert(tk.END, data + '\n', color)
+            text_widget.config(state='disabled')
+            if auto_scroll_var is not None and auto_scroll_var.get():
+                text_widget.see(tk.END)
 
     def kill(self):
-        self._is_alive = False
+        with self._lock:
+            self._is_alive = False
+        self._wake_event.set()
 
     def _read_start_pos(self):
-        if self._host_name in log.start_pos:
-            time_stamp, value = log.start_pos[self._host_name]
+        start_pos = log.start_pos
+        if self._host_name in start_pos:
+            time_stamp, value = start_pos[self._host_name]
             if value in [LOG_MODE_R2G, LOG_MODE_Y2G]:
                 self._status = Status.ONLINE
             else:
@@ -371,10 +491,30 @@ class PingTableLine:
             self._last_status_change = time_stamp
 
 
+def _validate_host_and_ip(name: str, ip: str, name_changed=True, ip_changed=True):
+    if not name_changed or name == '':
+        msgbox.showerror('Error!', 'No Host Name Provided!')
+        return False
+    if len(name) > MAX_SUBJECT_LENGTH - 2:
+        msgbox.showerror('Error!', f'Host Name is longer than {MAX_SUBJECT_LENGTH - 2} chars!')
+        return False
+    if '->' in name or '\n' in name or '\r' in name:
+        msgbox.showerror('Error!', 'Host Name cannot contain "->" or newline characters!')
+        return False
+    if not ip_changed or ip == '':
+        msgbox.showerror('Error!', 'No IP Address Provided!')
+        return False
+    if not valid_ip(ip):
+        msgbox.showerror('Error!', 'Invalid IP Address!')
+        return False
+    return True
+
+
 class EditRow:
-    def __init__(self, master, line: PingTableLine):
+    def __init__(self, master, line: PingTableLine, on_save=None):
         self._master = master
         self._line = line
+        self._on_save = on_save
 
         self._my_window = tk.Toplevel(self._master)
         self._my_window.title(f'edit {line.host_name}, ({line.ip_address})')
@@ -383,34 +523,33 @@ class EditRow:
         self._my_window.grid_rowconfigure(1, weight=1)
         self._my_window.grid_columnconfigure(0, weight=1)
         self._my_window.grid_columnconfigure(1, weight=1)
+        self._my_window.bind('<Return>', self._edit_cmd)
+        self._my_window.bind('<Escape>', lambda *_: self._my_window.destroy())
 
         self._name_input = Inputbox(self._my_window, 'Host Name', (0, 0))
+        self._name_input.set_value(line.host_name)
         self._name_input.draw(sticky=tk.NSEW)
         self._ip_input = Inputbox(self._my_window, 'Ip Address', (0, 1))
+        self._ip_input.set_value(line.ip_address)
         self._ip_input.draw(sticky=tk.NSEW)
         self._submit_btn = Button(self._my_window, 'submit', (1, 0), self._edit_cmd)
         self._submit_btn.draw(columnspan=2, sticky=tk.NSEW)
 
     @property
     def _valid_data(self):
-        if self._name_input.changed and self._name_input.value != '':
-            if len(self._name_input.value) >= MAX_SUBJECT_LENGTH - 2:
-                msgbox.showerror('Error!', f'Host Name is Longer then {MAX_SUBJECT_LENGTH - 2} Chars!')
-                return False
-            if self._ip_input.changed and self._ip_input.value != '':
-                ip = self._ip_input.value
-                if valid_ip(ip):
-                    return True
-                msgbox.showerror('Error!', 'Invalid IP Address!')
-                return False
-            msgbox.showerror('Error!', 'No IP Address Provided!')
-            return False
-        msgbox.showerror('Error!', 'No Host Name Provided!')
-        return False
+        return _validate_host_and_ip(
+            self._name_input.value,
+            self._ip_input.value,
+            self._name_input.changed,
+            self._ip_input.changed,
+        )
 
-    def _edit_cmd(self):
+    def _edit_cmd(self, *_):
         if self._valid_data:
-            self._line.host_name, self._line.ip_address = self._name_input.value, self._ip_input.value
+            self._line.host_name = self._name_input.value
+            self._line.ip_address = self._ip_input.value
+            if self._on_save:
+                self._on_save()
             self._my_window.destroy()
 
 
@@ -479,12 +618,13 @@ class SettingsWindow:
         for key in new_settings:
             if new_settings[key] is None:
                 new_settings[key] = DEFAULT_SETTINGS[key]
-        self._menu.set_num_of_table(new_settings[Config.NUM_OF_TABLES])
         settings.set_settings(new_settings)
+        self._menu.set_num_of_table(settings.num_of_tables)
         self._on_exit()
 
     def _reset_cmd(self, *_):
         settings.reset_settings()
+        self._menu.set_num_of_table(settings.num_of_tables)
         self._on_exit()
 
     def _on_exit(self):
@@ -492,7 +632,9 @@ class SettingsWindow:
         self._my_window.destroy()
 
     def _set_text_size(self):
-        settings.set_text_size(self._items[Config.TEXT_SIZE].value)
+        val = self._items[Config.TEXT_SIZE].value
+        if val is not None:
+            settings.set_text_size(val)
 
     def focus_set(self):
         self._my_window.focus_set()
@@ -550,10 +692,27 @@ class AutoInsertWin:
         self._my_window.destroy()
 
     def _submit_cmd(self, *_):
-        self._menu.auto_insert([item.value for item in self._start_ip],
-                               [item.value for item in self._end_ip],
-                               self._index)
+        start_octets = [item.value for item in self._start_ip]
+        end_octets = [item.value for item in self._end_ip]
+        if any(x is None for x in start_octets) or any(x is None for x in end_octets):
+            msgbox.showerror('Error!', 'All IP octets must be provided!')
+            return
+        start_addr = ipaddress.IPv4Address('.'.join(str(x) for x in start_octets))
+        end_addr = ipaddress.IPv4Address('.'.join(str(x) for x in end_octets))
+        if start_addr > end_addr:
+            msgbox.showerror('Error!', 'Start IP must be less than or equal to End IP!')
+            return
+        if int(end_addr) - int(start_addr) + 1 > 256:
+            msgbox.showerror('Error!', 'IP range too large (maximum 256 addresses at once).')
+            return
+        self._menu.auto_insert(start_addr, end_addr, self._index)
         self._close_cmd()
+
+    def set_num_of_table(self, num_of_tables):
+        self._table_menu_options = [f'table {i + 1}' for i in range(num_of_tables)]
+        self._table_menu.config(values=self._table_menu_options)
+        if self._table_menu.get() not in self._table_menu_options:
+            self._table_menu.current(0)
 
     @property
     def _index(self):
@@ -577,7 +736,7 @@ class LogWin:
         self._filters_value = {}
         self._set_filters()
 
-        self._text = tk.Text(self._my_window, height=6, width=40, font=('Courier New', 8))
+        self._text = tk.Text(self._my_window, height=6, width=40, font=('Courier New', 8), state='disabled')
         self._text.tag_config('rtl', justify=tk.RIGHT)
         self._vsb = tk.Scrollbar(self._my_window, orient='vertical', command=self._text.yview)
         self._text.configure(yscrollcommand=self._vsb.set)
@@ -590,7 +749,7 @@ class LogWin:
 
         self._last_value = []
 
-        self._my_window.after(0, self._update)
+        self._after_id = self._my_window.after(0, self._update)
         self._my_window.config(menu=self._main_menu)
 
     @property
@@ -601,43 +760,41 @@ class LogWin:
         self._my_window.focus_set()
 
     def _close_cmd(self, *_):
+        if self._after_id is not None:
+            try:
+                self._my_window.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
         self._menu.log_win_closed()
-        self._my_window.destroy()
+        if self._my_window.winfo_exists():
+            self._my_window.destroy()
 
     def _update(self):
-        if len(log.hostnames) != len(self._filters_value):
-            self._set_filters()
-        new_value = self._filter(log.get_string_rtl())
+        if not self._my_window.winfo_exists():
+            return
+        self._set_filters()
+        new_value = log.get_filtered_lines_rtl(self.checked_filters)
         if new_value != self._last_value:
             current_pos = self._text.yview()[0]
+            self._text.config(state='normal')
             self._text.delete('1.0', tk.END)
             for line in new_value:
                 self._text.insert(tk.END, line, 'rtl')
+            self._text.config(state='disabled')
             self._text.yview_moveto(current_pos)
             if self._check_btn_v.get():
                 self._text.see(tk.END)
             self._last_value = new_value
-        self._my_window.after(settings.ping_sleep_timer, self._update)
+        self._after_id = self._my_window.after(settings.ping_sleep_timer, self._update)
 
     def _set_filters(self):
-        for index, hostname in enumerate(log.hostnames):
-            hostname = hebrew_reshaper(hostname).strip()
+        for hostname in log.hostnames:
             if hostname not in self._filters_value:
                 value = tk.IntVar()
                 value.set(1)
                 self._filters_value[hostname] = value
-                self._filter_menu.add_checkbutton(label=hostname, variable=value)
-
-    def _filter(self, content):
-        filtered_content = []
-        lines = content.split('\n')
-        checked_filters = self.checked_filters
-        for line in lines:
-            for hostname in checked_filters:
-                if hostname in line:
-                    filtered_content.append(line+'\n')
-                    break
-        return filtered_content
+                self._filter_menu.add_checkbutton(label=hebrew_reshaper(hostname).strip(), variable=value)
 
 
 class AddDataFrame:
@@ -657,13 +814,15 @@ class AddDataFrame:
         for i in range(4):
             self._frame.grid_columnconfigure(i, weight=1)
         row, column = self._pos
-        self._frame.grid(row=row, column=column, sticky=tk.EW, columnspan=settings.num_of_tables)
+        self._frame.grid(row=row, column=column, sticky=tk.EW)
         self._name_input.draw(sticky=tk.EW)
         self._ip_input.draw(sticky=tk.EW)
         self._submit_button.draw(sticky=tk.EW)
         self._table_menu.grid(row=0, column=3, sticky=tk.NSEW)
+        self._name_input.bind('<Return>', self._submit_func)
+        self._ip_input.bind('<Return>', self._submit_func)
 
-    def _submit_func(self):
+    def _submit_func(self, *_):
         if self._valid_data:
             self._tables[self._index].add((self._name_input.value, self._ip_input.value))
             self._master.focus_set()
@@ -672,20 +831,12 @@ class AddDataFrame:
 
     @property
     def _valid_data(self):
-        if self._name_input.changed and self._name_input.value != '':
-            if len(self._name_input.value) > MAX_SUBJECT_LENGTH - 2:
-                msgbox.showerror('Error!', f'Host Name is Longer then {MAX_SUBJECT_LENGTH - 2} Chars!')
-                return False
-            if self._ip_input.changed and self._ip_input.value != '':
-                ip = self._ip_input.value
-                if valid_ip(ip):
-                    return True
-                msgbox.showerror('Error!', 'Invalid IP Address!')
-                return False
-            msgbox.showerror('Error!', 'No IP Address Provided!')
-            return False
-        msgbox.showerror('Error!', 'No Host Name Provided!')
-        return False
+        return _validate_host_and_ip(
+            self._name_input.value,
+            self._ip_input.value,
+            self._name_input.changed,
+            self._ip_input.changed,
+        )
 
     @property
     def _index(self):
@@ -740,63 +891,74 @@ class Menu:
             self._file_name = ''
             for table in self._tables:
                 table.reset()
+                table.have_changed = False
             settings.reset_adder()
             self._file_menu.entryconfig('save', state='disable')
             self._master.title(DEF_SCREEN_TITLE)
 
     def open_file_cmd(self, filename=''):
-        last_file_name = self._file_name
         if ask_for_save(self._tables, self):
-            if filename:
-                self._file_name = filename
-            else:
-                self._file_name = fd.askopenfilename(title='Open File', filetypes=FILE_TYPES, defaultextension='.pngr')
-            if self._file_name:
+            chosen_file = filename or fd.askopenfilename(
+                title='Open File', filetypes=FILE_TYPES, defaultextension='.pngr'
+            )
+            if chosen_file:
                 try:
-                    with open(self._file_name, 'r') as my_file:
-                        content = my_file.read()
-                    content = content.split('\n')[:-1]
-                    content = [item.split('->', 1) for item in content]
-                    for item in content:
-                        if len(item) != 2:
-                            raise ValueError
+                    try:
+                        with open(chosen_file, 'r', encoding='utf-8') as my_file:
+                            content = my_file.read()
+                    except UnicodeDecodeError:
+                        with open(chosen_file, 'r') as my_file:
+                            content = my_file.read()
+                    lines = [line for line in content.splitlines() if line]
+                    parsed = [item.split('->', 1) for item in lines]
+                    for host, ip in parsed:
+                        if host == '' and ip == '':
+                            continue
+                        if not host or not valid_ip(ip):
+                            raise ValueError(f'Invalid entry: {host}->{ip}')
                     for table in self._tables:
                         table.reset()
                     settings.reset_adder()
-                    for item in content:
-                        self._tables[settings.table_adder].add(item)
+                    for host, ip in parsed:
+                        self._tables[settings.table_adder].add((host, ip))
                     for table in self._tables:
                         table.have_changed = False
+                    self._file_name = chosen_file
                     self._file_menu.entryconfig('save', state='normal')
                     self._set_title()
                     return True
                 except Exception as e:
                     msgbox.showerror('Error!', f'can\'t open file! {e}')
-                self._file_name = last_file_name
         return False
 
-    def save_file_cmd(self):
-        if self._file_name:
-            with open(self._file_name, 'w+') as my_file:
+    def _write_to_file(self, file_path):
+        try:
+            with open(file_path, 'w+', encoding='utf-8') as my_file:
                 table_items = [table.items for table in self._tables]
-                max_len = len(max(table_items, key=len))
-                for items in table_items:
-                    while len(items) != max_len:
-                        items.append(('', ''))
-                items = []
-                for item_group in zip(*table_items):
-                    for item in item_group:
-                        items.append(item)
-                for host, ip in items:
-                    my_file.write(f'{host}->{ip}\n')
+                if table_items:
+                    max_len = len(max(table_items, key=len))
+                    for items in table_items:
+                        while len(items) != max_len:
+                            items.append(('', ''))
+                    for item_group in zip(*table_items):
+                        for host, ip in item_group:
+                            my_file.write(f'{host}->{ip}\n')
             for table in self._tables:
                 table.have_changed = False
             return True
+        except OSError as e:
+            msgbox.showerror('Error!', f'can\'t save file! {e}')
+            return False
+
+    def save_file_cmd(self):
+        if self._file_name:
+            return self._write_to_file(self._file_name)
         return False
 
     def save_as_file_cmd(self):
-        self._file_name = fd.asksaveasfilename(title='Save File', filetypes=FILE_TYPES, defaultextension='.pngr')
-        if self.save_file_cmd():
+        chosen_file = fd.asksaveasfilename(title='Save File', filetypes=FILE_TYPES, defaultextension='.pngr')
+        if chosen_file and self._write_to_file(chosen_file):
+            self._file_name = chosen_file
             self._set_title()
             self._file_menu.entryconfig('save', state='normal')
             return True
@@ -822,11 +984,11 @@ class Menu:
         self._auto_insert_win.focus_set()
 
     def auto_insert(self, start_ip, end_ip, table_index):
-        for a in range(start_ip[0], end_ip[0] + 1):
-            for b in range(start_ip[1], end_ip[1] + 1):
-                for c in range(start_ip[2], end_ip[2] + 1):
-                    for d in range(start_ip[3], end_ip[3] + 1):
-                        self._tables[table_index].add(('auto', f'{a}.{b}.{c}.{d}'))
+        if not (0 <= table_index < len(self._tables)):
+            return
+        for ip_int in range(int(start_ip), int(end_ip) + 1):
+            ip_str = str(ipaddress.IPv4Address(ip_int))
+            self._tables[table_index].add((f'auto {ip_str}', ip_str))
 
     def log_win_closed(self):
         self._log_win = None
@@ -835,6 +997,14 @@ class Menu:
         if not self._log_win:
             self._log_win = LogWin(self._master, self)
         self._log_win.focus_set()
+
+    def close_child_windows(self):
+        if self._log_win is not None:
+            self._log_win._close_cmd()
+        if self._settings_win is not None:
+            self._settings_win._close_cmd()
+        if self._auto_insert_win is not None:
+            self._auto_insert_win._close_cmd()
 
     def set_num_of_table(self, num_of_tables):
         if num_of_tables != len(self._tables):
@@ -848,42 +1018,57 @@ class Menu:
             for table in self._tables:
                 self._master.after(0, table.set_size)
         self._add_data_frame.set_num_of_table()
+        if self._auto_insert_win is not None:
+            self._auto_insert_win.set_num_of_table(len(self._tables))
 
 
 def valid_ip(ip):
-    ip = ip.split('.')
-    if len(ip) != 4:
+    if not isinstance(ip, str) or ip != ip.strip():
         return False
     try:
-        for item in ip:
-            if not 0 <= int(item) <= 255:
-                return False
+        ipaddress.IPv4Address(ip)
         return True
-    except ValueError:
+    except (ipaddress.AddressValueError, ValueError):
         return False
 
 
-def pinger_thread(table_line: PingTableLine, identifier):
-    ip = table_line.ip_address
-    ping_socket = PingSocket(ip, identifier)
-    while settings.running and table_line.is_alive:
-        start_time = datetime.datetime.now()
-        if table_line.pause:
-            time.sleep(settings.ping_sleep_timer / 1000)
-            table_line.update_line(Color.GRAY)
-            continue
-        ping_socket.ip = table_line.ip_address
-        ping_socket.send(settings.ping_buffer_size, settings.ping_ttl, settings.ping_timeout)
-        answer, rtt = ping_socket.receive()
-        if rtt:
-            color = Color.YELLOW if rtt < settings.dock_time else Color.GREEN
-        else:
-            color = Color.RED
+def pinger_thread(table_line: PingTableLine, identifier=None):
+    try:
+        ping_socket = PingSocket(table_line.ip_address, identifier)
+    except OSError as e:
         time_str = datetime.datetime.now().strftime('%d.%m.%Y %H:%M:%S')
-        table_line.add_data(f'{time_str} -> {answer}', color)
-        table_line.update_line(color)
-        to_sleep = max(settings.ping_sleep_timer / 1000 - (datetime.datetime.now() - start_time).total_seconds(), 0)
-        time.sleep(to_sleep)
+        table_line.add_data(f'{time_str} -> Socket error: {e}', Color.RED)
+        table_line.update_line(Color.RED)
+        return
+
+    try:
+        while settings.running and table_line.is_alive:
+            if table_line.pause:
+                table_line.update_line(Color.GRAY)
+                table_line.wait_interruptible(settings.ping_sleep_timer / 1000.0)
+                continue
+            start_time = time.monotonic()
+            ping_socket.ip = table_line.ip_address
+            try:
+                ping_socket.send(settings.ping_buffer_size, settings.ping_ttl, settings.ping_timeout)
+                answer, rtt = ping_socket.receive(
+                    stop_check=lambda: not (settings.running and table_line.is_alive) or table_line.pause
+                )
+            except OSError as e:
+                answer, rtt = f'Socket error: {e}', None
+            if answer is None:
+                continue
+            if rtt is not None:
+                color = Color.YELLOW if rtt < settings.dock_time else Color.GREEN
+            else:
+                color = Color.RED
+            time_str = datetime.datetime.now().strftime('%d.%m.%Y %H:%M:%S')
+            table_line.add_data(f'{time_str} -> {answer}', color)
+            table_line.update_line(color)
+            to_sleep = max(settings.ping_sleep_timer / 1000.0 - (time.monotonic() - start_time), 0.0)
+            table_line.wait_interruptible(to_sleep)
+    finally:
+        ping_socket.close()
 
 
 def ask_for_save(tables, main_menu):

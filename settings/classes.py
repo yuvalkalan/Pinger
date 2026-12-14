@@ -1,10 +1,19 @@
+import threading
 from tkinter import ttk
 from .constants import *
+
+
+def _clamp_setting(key, value):
+    if value is None:
+        return DEFAULT_SETTINGS[key]
+    min_val, max_val = RANGE_OF_SETTINGS[key]
+    return max(min(int(value), max_val), min_val)
 
 
 class Settings:
     def __init__(self):
         self._running = True
+        self._stop_event = threading.Event()
         self._root = None
         self._tree_head_stl = None
         self._tree_body_stl = None
@@ -29,6 +38,14 @@ class Settings:
     @running.setter
     def running(self, running):
         self._running = running
+        if not running:
+            self._stop_event.set()
+        else:
+            self._stop_event.clear()
+
+    @property
+    def stop_event(self):
+        return self._stop_event
 
     @property
     def tree_head_stl(self):
@@ -40,8 +57,8 @@ class Settings:
 
     @property
     def table_adder(self):
-        last = self._table_adder
-        self._table_adder = (self._table_adder + 1) % self._num_of_tables
+        last = self._table_adder % self._num_of_tables
+        self._table_adder = (last + 1) % self._num_of_tables
         return last
 
     def reset_adder(self):
@@ -49,28 +66,44 @@ class Settings:
 
     @staticmethod
     def _read_settings_file():
-        items = {}
+        items = dict(DEFAULT_SETTINGS)
         try:
-            with open(SETTINGS_FILE, 'r') as my_file:
-                for line in my_file:
-                    key, value = line.strip('\n').split('=')
-                    items[key] = int(value)
-        except (OSError, ValueError):
-            items = DEFAULT_SETTINGS
+            with open(SETTINGS_FILE, 'r', encoding='utf-8') as my_file:
+                for raw_line in my_file:
+                    line = raw_line.strip()
+                    if not line or '=' not in line:
+                        continue
+                    key, value = line.split('=', 1)
+                    key = key.strip()
+                    if key not in RANGE_OF_SETTINGS:
+                        continue
+                    try:
+                        parsed = int(value.strip())
+                    except ValueError:
+                        continue
+                    items[key] = _clamp_setting(key, parsed)
+        except OSError:
+            return dict(DEFAULT_SETTINGS)
         return items
 
     def set_text_size(self, new_text_size):
-        self._text_size = new_text_size
-        self._set_config()
+        if new_text_size is None:
+            return
+        self._text_size = _clamp_setting(Config.TEXT_SIZE, new_text_size)
+        if self._root:
+            self._set_config()
 
     def set_settings(self, new_settings):
         self.config_params = new_settings
-        with open(SETTINGS_FILE, 'w+') as my_file:
-            text = '\n'.join([f'{key}={value}' for key, value in self.config_params.items()])
-            my_file.write(text)
+        try:
+            with open(SETTINGS_FILE, 'w+', encoding='utf-8') as my_file:
+                text = '\n'.join([f'{key}={value}' for key, value in self.config_params.items()])
+                my_file.write(text)
+        except OSError:
+            pass
 
     def reset_settings(self):
-        self.set_settings(DEFAULT_SETTINGS)
+        self.set_settings(dict(DEFAULT_SETTINGS))
 
     def _set_config(self):
         self._tree_head_stl = ttk.Style()
@@ -135,16 +168,19 @@ class Settings:
 
     @config_params.setter
     def config_params(self, config_params):
-        self._text_size = config_params[Config.TEXT_SIZE]
-        self._ping_sleep_timer = config_params[Config.SLEEP_TIMER]
-        self._ping_timeout = config_params[Config.TIMEOUT]
-        self._ping_buffer_size = config_params[Config.BUFFER_SIZE]
-        self._ping_ttl = config_params[Config.TTL]
-        self._statistics_capacity = config_params[Config.STATISTICS_CAPACITY]
-        self._num_of_tables = config_params[Config.NUM_OF_TABLES]
-        self._dock_time = config_params[Config.DOCK_TIME]
-        self._log_save = config_params[Config.LOG_SAVE]
-        self._log_ignore_dock = config_params[Config.LOG_IGNORE_DOCK]
+        self._text_size = _clamp_setting(Config.TEXT_SIZE, config_params.get(Config.TEXT_SIZE))
+        self._ping_sleep_timer = _clamp_setting(Config.SLEEP_TIMER, config_params.get(Config.SLEEP_TIMER))
+        self._ping_timeout = _clamp_setting(Config.TIMEOUT, config_params.get(Config.TIMEOUT))
+        self._ping_buffer_size = _clamp_setting(Config.BUFFER_SIZE, config_params.get(Config.BUFFER_SIZE))
+        self._ping_ttl = _clamp_setting(Config.TTL, config_params.get(Config.TTL))
+        self._statistics_capacity = _clamp_setting(
+            Config.STATISTICS_CAPACITY, config_params.get(Config.STATISTICS_CAPACITY)
+        )
+        self._num_of_tables = _clamp_setting(Config.NUM_OF_TABLES, config_params.get(Config.NUM_OF_TABLES))
+        self._dock_time = _clamp_setting(Config.DOCK_TIME, config_params.get(Config.DOCK_TIME))
+        self._log_save = _clamp_setting(Config.LOG_SAVE, config_params.get(Config.LOG_SAVE))
+        self._log_ignore_dock = _clamp_setting(Config.LOG_IGNORE_DOCK, config_params.get(Config.LOG_IGNORE_DOCK))
+        self._table_adder %= self._num_of_tables
         if self._root:
             self._set_config()
 
