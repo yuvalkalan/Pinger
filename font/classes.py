@@ -180,8 +180,9 @@ class Table:
         self._menu.tk_popup(event.x_root, event.y_root)
 
     def _remove_cmd(self):
-        for iid in self.selection:
-            self._tree.delete(iid)
+        sel = self.selection
+        if sel:
+            self._tree.delete(*sel)
 
     def _switch_pos(self, first, second):
         first_row, second_row = self._tree.item(first), self._tree.item(second)
@@ -196,13 +197,14 @@ class Table:
         iids = [c for c in children if c in selected]
         if not iids or not children or children[0] in iids:
             return
+        index_by_iid = {c: idx for idx, c in enumerate(children)}
         new = []
         self._have_changed = True
         for iid in iids:
-            for i, child in enumerate(children):
-                if iid == child:
-                    new.append(children[i - 1])
-                    self._switch_pos(child, children[i - 1])
+            i = index_by_iid[iid]
+            prev_iid = children[i - 1]
+            new.append(prev_iid)
+            self._switch_pos(iid, prev_iid)
         self._tree.selection_set(new)
 
     def _backward_cmd(self):
@@ -211,13 +213,14 @@ class Table:
         iids = [c for c in reversed(children) if c in selected]
         if not iids or not children or children[-1] in iids:
             return
+        index_by_iid = {c: idx for idx, c in enumerate(children)}
         new = []
         self._have_changed = True
         for iid in iids:
-            for i, child in enumerate(children):
-                if iid == child:
-                    new.append(children[i + 1])
-                    self._switch_pos(child, children[i + 1])
+            i = index_by_iid[iid]
+            next_iid = children[i + 1]
+            new.append(next_iid)
+            self._switch_pos(iid, next_iid)
         self._tree.selection_set(new)
 
     def add(self, line):

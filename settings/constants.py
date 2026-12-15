@@ -11,7 +11,6 @@ class Config(BaseEnum):
     NUM_OF_TABLES = 'number of tables'
     DOCK_TIME = 'dock time (ms)'
     LOG_SAVE = 'save log (hours)'
-    LOG_IGNORE_DOCK = 'ignore dock on log (T/F)'
     MAX_MISS_THRESHOLD = 'max miss threshold'
 
 
@@ -25,7 +24,6 @@ class Default(BaseEnum):
     NUM_OF_TABLES = 1
     DOCK_TIME = 400
     LOG_SAVE = 72
-    LOG_IGNORE_DOCK = 0
     MAX_MISS_THRESHOLD = 2
 
 
@@ -39,7 +37,6 @@ class RangeOf(BaseEnum):
     NUM_OF_TABLES = (1, 5)
     DOCK_TIME = (0, 1000)
     LOG_SAVE = (0, 168)
-    LOG_IGNORE_DOCK = (0, 1)
     MAX_MISS_THRESHOLD = (0, 10)
 
 
@@ -51,7 +48,6 @@ DEFAULT_SETTINGS = {Config.TEXT_SIZE: Default.TEXT_SIZE,
                     Config.STATISTICS_CAPACITY: Default.STATISTICS_CAPACITY,
                     Config.NUM_OF_TABLES: Default.NUM_OF_TABLES,
                     Config.LOG_SAVE: Default.LOG_SAVE,
-                    Config.LOG_IGNORE_DOCK: Default.LOG_IGNORE_DOCK,
                     Config.MAX_MISS_THRESHOLD: Default.MAX_MISS_THRESHOLD}
 
 RANGE_OF_SETTINGS = {Config.TEXT_SIZE: RangeOf.TEXT_SIZE,
@@ -62,13 +58,16 @@ RANGE_OF_SETTINGS = {Config.TEXT_SIZE: RangeOf.TEXT_SIZE,
                      Config.STATISTICS_CAPACITY: RangeOf.STATISTICS_CAPACITY,
                      Config.NUM_OF_TABLES: RangeOf.NUM_OF_TABLES,
                      Config.LOG_SAVE: RangeOf.LOG_SAVE,
-                     Config.LOG_IGNORE_DOCK: RangeOf.LOG_IGNORE_DOCK,
                      Config.MAX_MISS_THRESHOLD: RangeOf.MAX_MISS_THRESHOLD}
 
 COLOR_THRESHOLDS_KEY = 'color thresholds'
 COLOR_THRESHOLD_RANGE = (0, 10000)
-DEFAULT_COLOR_THRESHOLDS = ((Color.YELLOW, 0), (Color.GREEN, Default.DOCK_TIME))
+DEFAULT_COLOR_THRESHOLDS = (
+    (Color.YELLOW, 0, HEX_TO_HEBREW_COLOR_NAME[Color.YELLOW]),
+    (Color.GREEN, Default.DOCK_TIME, HEX_TO_HEBREW_COLOR_NAME[Color.GREEN]),
+)
 
-SETTINGS_FILE = 'settings.txt'
+PNGR_SETTINGS_SECTION = '[settings]'
+PNGR_HOSTS_SECTION = '[hosts]'
 TEXT_HEAD_RATIO = 1
 DEF_TEXT_FONT = 'Helvetica'

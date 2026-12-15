@@ -108,6 +108,28 @@ HEX_TO_COLOR_NAME = {
     '#FFD700': 'gold',
 }
 
+RED_COLOR_NAME = 'אדום'
+
+HEX_TO_HEBREW_COLOR_NAME = {
+    Color.YELLOW: 'צהוב',
+    Color.GREEN: 'ירוק',
+    Color.RED: RED_COLOR_NAME,
+    Color.BLUE: 'כחול',
+    Color.GRAY: 'אפור',
+    Color.BLACK: 'שחור',
+    Color.WHITE: 'לבן',
+    '#FFA500': 'כתום',
+    '#00FFFF': 'תכלת',
+    '#FF00FF': 'מגנטה',
+    '#800080': 'סגול',
+    '#FFC0CB': 'ורוד',
+    '#A52A2A': 'חום',
+    '#000080': 'כחול כהה',
+    '#008080': 'טורקיז',
+    '#808000': 'זית',
+    '#FFD700': 'זהב',
+}
+
 _HEX_DIGITS = frozenset('0123456789abcdefABCDEF')
 
 
@@ -139,6 +161,11 @@ def normalize_color(color_str: str, tk_widget=None) -> Optional[str]:
 def color_display_name(color_hex: str) -> str:
     norm = normalize_color(color_hex) or color_hex
     return HEX_TO_COLOR_NAME.get(norm, norm)
+
+
+def default_color_name(color_hex: str) -> str:
+    norm = normalize_color(color_hex) or color_hex
+    return HEX_TO_HEBREW_COLOR_NAME.get(norm, color_display_name(norm))
 
 
 def text_fg_for_bg(color_hex: str) -> str:

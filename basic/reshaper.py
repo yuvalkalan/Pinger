@@ -1,3 +1,4 @@
+import functools
 import string
 import tkinter as tk
 
@@ -36,44 +37,52 @@ def move_punctuations(s: str):
     return end_spaces + middle + start_spaces
 
 
-def hebrew_reshaper(text):
-    sub_texts = text.split('\n')
-    new_strings = []
-    for text in sub_texts:
-        if not text:
-            new_strings.append('')
-            continue
+@functools.lru_cache(maxsize=8192)
+def _reshape_single_line(text: str) -> str:
+    breaks = []
+    is_current_hebrew = not is_english(text[0])
+    contain_hebrew = is_current_hebrew
+    current_text = ''
 
-        breaks = []
-        is_current_hebrew = not is_english(text[0])
-        contain_hebrew = is_current_hebrew
-        current_text = ''
-
-        for char in text:
-            if is_current_hebrew:
-                if is_hebrew(char):
-                    current_text += char
-                else:
-                    breaks.append((current_text, is_current_hebrew))
-                    current_text = char
-                    is_current_hebrew = False
+    for char in text:
+        if is_current_hebrew:
+            if is_hebrew(char):
+                current_text += char
             else:
-                if is_english(char):
-                    current_text += char
-                else:
-                    breaks.append((current_text, is_current_hebrew))
-                    current_text = char
-                    is_current_hebrew = True
-                    contain_hebrew = True
-        breaks.append((current_text, is_current_hebrew))
-        breaks = breaks[::-1]
+                breaks.append((current_text, is_current_hebrew))
+                current_text = char
+                is_current_hebrew = False
+        else:
+            if is_english(char):
+                current_text += char
+            else:
+                breaks.append((current_text, is_current_hebrew))
+                current_text = char
+                is_current_hebrew = True
+                contain_hebrew = True
+    breaks.append((current_text, is_current_hebrew))
+    breaks = breaks[::-1]
 
-        if contain_hebrew:
-            for i in range(len(breaks)):
-                part, is_heb = breaks[i]
-                part = move_punctuations(part)
-                breaks[i] = (part, is_heb)
-        new_strings.append(''.join([part for part, _ in breaks]))
+    if contain_hebrew:
+        for i in range(len(breaks)):
+            part, is_heb = breaks[i]
+            part = move_punctuations(part)
+            breaks[i] = (part, is_heb)
+    return ''.join([part for part, _ in breaks])
+
+
+def hebrew_reshaper(text: str) -> str:
+    if '\n' not in text:
+        if not text or (text.isascii() and text.isprintable()):
+            return text
+        return _reshape_single_line(text)
+
+    new_strings = []
+    for part in text.split('\n'):
+        if not part or (part.isascii() and part.isprintable()):
+            new_strings.append(part)
+        else:
+            new_strings.append(_reshape_single_line(part))
     return '\n'.join(new_strings)
 
 

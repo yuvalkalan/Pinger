@@ -10,13 +10,14 @@ def _clamp_setting(key, value):
     return max(min(int(value), max_val), min_val)
 
 
-def _sanitize_color_thresholds(thresholds) -> Tuple[Tuple[str, int], ...]:
+def _sanitize_color_thresholds(thresholds) -> Tuple[Tuple[str, int, str], ...]:
     min_t, max_t = COLOR_THRESHOLD_RANGE
     by_thresh = {}
     for item in thresholds:
-        if not isinstance(item, (tuple, list)) or len(item) != 2:
+        if not isinstance(item, (tuple, list)) or len(item) not in (2, 3):
             continue
-        raw_color, raw_thresh = item
+        raw_color, raw_thresh = item[0], item[1]
+        raw_name = item[2] if len(item) == 3 else ''
         norm_color = normalize_color(str(raw_color))
         if norm_color is None or norm_color in (Color.RED, Color.GRAY):
             continue
@@ -24,25 +25,36 @@ def _sanitize_color_thresholds(thresholds) -> Tuple[Tuple[str, int], ...]:
             thresh = max(min(int(raw_thresh), max_t), min_t)
         except (TypeError, ValueError):
             continue
-        by_thresh[thresh] = norm_color
+        clean_name = (
+            str(raw_name).replace(',', ' ').replace(':', ' ').replace('\r', ' ').replace('\n', ' ').strip()
+            if raw_name is not None
+            else ''
+        )
+        if not clean_name:
+            clean_name = default_color_name(norm_color)
+        by_thresh[thresh] = (norm_color, clean_name)
     if not by_thresh:
         return DEFAULT_COLOR_THRESHOLDS
-    return tuple((color_hex, thresh) for thresh, color_hex in sorted(by_thresh.items()))
+    return tuple((color_hex, thresh, name) for thresh, (color_hex, name) in sorted(by_thresh.items()))
 
 
-def _parse_color_thresholds(raw_value: str) -> Tuple[Tuple[str, int], ...]:
-    pairs = []
+def _parse_color_thresholds(raw_value: str) -> Tuple[Tuple[str, int, str], ...]:
+    entries = []
     for entry in raw_value.split(','):
         entry = entry.strip()
         if not entry or ':' not in entry:
             continue
-        color_part, thresh_part = entry.rsplit(':', 1)
-        pairs.append((color_part.strip(), thresh_part.strip()))
-    return _sanitize_color_thresholds(pairs)
+        parts = entry.split(':', 2)
+        if len(parts) == 2:
+            entries.append((parts[0].strip(), parts[1].strip()))
+        elif len(parts) == 3:
+            entries.append((parts[0].strip(), parts[1].strip(), parts[2].strip()))
+    return _sanitize_color_thresholds(entries)
 
 
 def _format_color_thresholds(thresholds) -> str:
-    return ','.join(f'{color_hex}:{thresh}' for color_hex, thresh in thresholds)
+    sanitized = _sanitize_color_thresholds(thresholds)
+    return ','.join(f'{color_hex}:{thresh}:{name}' for color_hex, thresh, name in sanitized)
 
 
 class Settings:
@@ -62,10 +74,18 @@ class Settings:
         self._statistics_capacity = None
         self._num_of_tables = None
         self._log_save = None
-        self._log_ignore_dock = None
         self._max_miss_threshold = None
-        self._color_thresholds: Tuple[Tuple[str, int], ...] = self._read_color_thresholds_file()
-        self.config_params = self._read_settings_file()
+        self._have_changed = False
+        self._color_thresholds: Tuple[Tuple[str, int, str], ...] = DEFAULT_COLOR_THRESHOLDS
+        self.config_params = dict(DEFAULT_SETTINGS)
+
+    @property
+    def have_changed(self) -> bool:
+        return self._have_changed
+
+    @have_changed.setter
+    def have_changed(self, value: bool):
+        self._have_changed = bool(value)
 
     @property
     def running(self):
@@ -101,54 +121,53 @@ class Settings:
         self._table_adder = 0
 
     @staticmethod
-    def _read_settings_file():
+    def parse_settings_lines(lines) -> Tuple[Dict[str, int], Tuple[Tuple[str, int, str], ...]]:
         items = dict(DEFAULT_SETTINGS)
-        try:
-            with open(SETTINGS_FILE, 'r', encoding='utf-8-sig') as my_file:
-                for raw_line in my_file:
-                    line = raw_line.strip()
-                    if not line or '=' not in line:
-                        continue
-                    key, value = line.split('=', 1)
-                    key = key.strip()
-                    if key not in RANGE_OF_SETTINGS:
-                        continue
-                    try:
-                        parsed = int(value.strip())
-                    except ValueError:
-                        continue
-                    items[key] = _clamp_setting(key, parsed)
-        except OSError:
-            return dict(DEFAULT_SETTINGS)
-        return items
-
-    @staticmethod
-    def _read_color_thresholds_file() -> Tuple[Tuple[str, int], ...]:
+        color_thresholds = None
         legacy_dock = None
-        try:
-            with open(SETTINGS_FILE, 'r', encoding='utf-8-sig') as my_file:
-                for raw_line in my_file:
-                    line = raw_line.strip()
-                    if not line or '=' not in line:
-                        continue
-                    key, value = line.split('=', 1)
-                    key = key.strip()
-                    value = value.strip()
-                    if key == COLOR_THRESHOLDS_KEY:
-                        return _parse_color_thresholds(value)
-                    if key == Config.DOCK_TIME:
-                        try:
-                            min_t, max_t = COLOR_THRESHOLD_RANGE
-                            legacy_dock = max(min(int(value), max_t), min_t)
-                        except ValueError:
-                            pass
-        except OSError:
-            return DEFAULT_COLOR_THRESHOLDS
-        if legacy_dock is not None:
-            if legacy_dock > 0:
-                return ((Color.YELLOW, 0), (Color.GREEN, legacy_dock))
-            return ((Color.GREEN, 0),)
-        return DEFAULT_COLOR_THRESHOLDS
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line:
+                continue
+            if '=' not in line:
+                raise ValueError(f'Invalid setting line: {line}')
+            key, value = line.split('=', 1)
+            key = key.strip()
+            value = value.strip()
+            if key == COLOR_THRESHOLDS_KEY:
+                color_thresholds = _parse_color_thresholds(value)
+            elif key == Config.DOCK_TIME:
+                try:
+                    min_t, max_t = COLOR_THRESHOLD_RANGE
+                    legacy_dock = max(min(int(value), max_t), min_t)
+                except ValueError:
+                    pass
+            elif key in RANGE_OF_SETTINGS:
+                try:
+                    parsed = int(value)
+                except ValueError:
+                    continue
+                items[key] = _clamp_setting(key, parsed)
+        if color_thresholds is not None:
+            final_thresholds = color_thresholds
+        elif legacy_dock is not None:
+            final_thresholds = (
+                (
+                    (Color.YELLOW, 0, default_color_name(Color.YELLOW)),
+                    (Color.GREEN, legacy_dock, default_color_name(Color.GREEN)),
+                )
+                if legacy_dock > 0
+                else ((Color.GREEN, 0, default_color_name(Color.GREEN)),)
+            )
+        else:
+            final_thresholds = DEFAULT_COLOR_THRESHOLDS
+        return items, final_thresholds
+
+    def serialize_settings(self) -> str:
+        lines = [PNGR_SETTINGS_SECTION]
+        lines.extend(f'{key}={value}' for key, value in self.config_params.items())
+        lines.append(f'{COLOR_THRESHOLDS_KEY}={_format_color_thresholds(self._color_thresholds)}')
+        return '\n'.join(lines) + '\n'
 
     def set_text_size(self, new_text_size):
         if new_text_size is None:
@@ -157,20 +176,20 @@ class Settings:
         if self._root:
             self._set_config()
 
-    def set_settings(self, new_settings, color_thresholds=None):
+    def set_settings(self, new_settings, color_thresholds=None, mark_changed=True):
+        prev_params = self.config_params
+        prev_colors = self.color_thresholds
         self.config_params = new_settings
         if color_thresholds is not None:
             self.color_thresholds = color_thresholds
-        try:
-            with open(SETTINGS_FILE, 'w+', encoding='utf-8') as my_file:
-                lines = [f'{key}={value}' for key, value in self.config_params.items()]
-                lines.append(f'{COLOR_THRESHOLDS_KEY}={_format_color_thresholds(self._color_thresholds)}')
-                my_file.write('\n'.join(lines))
-        except OSError:
-            pass
+        if mark_changed:
+            if self.config_params != prev_params or self.color_thresholds != prev_colors:
+                self._have_changed = True
+        else:
+            self._have_changed = False
 
-    def reset_settings(self):
-        self.set_settings(dict(DEFAULT_SETTINGS), color_thresholds=DEFAULT_COLOR_THRESHOLDS)
+    def reset_settings(self, mark_changed=True):
+        self.set_settings(dict(DEFAULT_SETTINGS), color_thresholds=DEFAULT_COLOR_THRESHOLDS, mark_changed=mark_changed)
 
     def _set_config(self):
         self._tree_head_stl = ttk.Style()
@@ -210,40 +229,55 @@ class Settings:
 
     @property
     def dock_time(self):
-        for color_hex, min_thresh in self._color_thresholds:
+        for color_hex, min_thresh, _ in self._color_thresholds:
             if color_hex == Color.GREEN:
                 return min_thresh
         return Default.DOCK_TIME
 
     @property
-    def color_thresholds(self) -> List[Tuple[str, int]]:
+    def color_thresholds(self) -> List[Tuple[str, int, str]]:
         return list(self._color_thresholds)
 
     @color_thresholds.setter
     def color_thresholds(self, value):
         self._color_thresholds = _sanitize_color_thresholds(value)
 
-    def get_color_for_rtt(self, rtt) -> str:
+    def get_color_entry_for_rtt(self, rtt) -> Tuple[str, str]:
         if rtt is None:
-            return Color.RED
+            return Color.RED, RED_COLOR_NAME
         thresholds = self._color_thresholds
         if not thresholds:
-            return Color.GREEN
-        assigned = thresholds[0][0]
-        for color_hex, min_thresh in thresholds:
+            return Color.GREEN, default_color_name(Color.GREEN)
+        assigned_color, _, assigned_name = thresholds[0]
+        for color_hex, min_thresh, name in thresholds:
             if rtt >= min_thresh:
-                assigned = color_hex
+                assigned_color = color_hex
+                assigned_name = name
             else:
                 break
-        return assigned
+        return assigned_color, assigned_name
+
+    def get_color_for_rtt(self, rtt) -> str:
+        return self.get_color_entry_for_rtt(rtt)[0]
+
+    def get_color_name(self, color_hex: Optional[str], fallback_name: Optional[str] = None) -> str:
+        if not color_hex:
+            return fallback_name or ''
+        norm = normalize_color(color_hex) or color_hex
+        if norm == Color.RED:
+            return RED_COLOR_NAME
+        matches = [name for c_hex, _, name in self._color_thresholds if c_hex == norm]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            if fallback_name in matches:
+                return fallback_name
+            return fallback_name or matches[-1]
+        return fallback_name or default_color_name(norm)
 
     @property
     def log_save(self):
         return self._log_save
-
-    @property
-    def log_ignore_dock(self):
-        return self._log_ignore_dock
 
     @property
     def max_miss_threshold(self):
@@ -259,7 +293,6 @@ class Settings:
                 Config.STATISTICS_CAPACITY: self.statistics_capacity,
                 Config.NUM_OF_TABLES: self.num_of_tables,
                 Config.LOG_SAVE: self._log_save,
-                Config.LOG_IGNORE_DOCK: self._log_ignore_dock,
                 Config.MAX_MISS_THRESHOLD: self.max_miss_threshold}
 
     @config_params.setter
@@ -274,7 +307,6 @@ class Settings:
         )
         self._num_of_tables = _clamp_setting(Config.NUM_OF_TABLES, config_params.get(Config.NUM_OF_TABLES))
         self._log_save = _clamp_setting(Config.LOG_SAVE, config_params.get(Config.LOG_SAVE))
-        self._log_ignore_dock = _clamp_setting(Config.LOG_IGNORE_DOCK, config_params.get(Config.LOG_IGNORE_DOCK))
         self._max_miss_threshold = _clamp_setting(
             Config.MAX_MISS_THRESHOLD, config_params.get(Config.MAX_MISS_THRESHOLD)
         )

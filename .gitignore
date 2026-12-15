@@ -168,3 +168,4 @@ settings.txt
 *.pngr
 # log file
 log.txt
+*.log.txt

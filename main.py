@@ -18,6 +18,7 @@ def do_quit(root, tables, main_menu):
         settings.running = False
         for table in tables:
             table.delete()
+        ping_multiplexer.stop()
         root.destroy()
 
 
