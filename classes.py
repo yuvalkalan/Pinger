@@ -10,10 +10,19 @@ from ping import PingMultiplexer, PingSocket
 MAX_HOST_WINDOW_LINES = 1000
 
 
+TABLE_COLORS = [Color.RED, Color.YELLOW, Color.GREEN, Color.ORANGE, Color.GRAY]
+TABLE_HEADERS = ['(%) סטטיסטיקה', 'סטטוס', 'כתובת היעד', 'שם היעד']
+
+
 class PingTable(Table):
     def __init__(self, master: tk.PanedWindow, pos, tables, table_index):
+<<<<<<< HEAD
         super(PingTable, self).__init__(master, ('(%) סטטיסטיקה', 'סטטוס', 'כתובת היעד', 'שם היעד'), pos)
         self._alive = True
+=======
+        super(PingTable, self).__init__(master, TABLE_HEADERS, pos)
+        self._master.after(0, self._check_pingers)
+>>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
         self._tables: List[PingTable] = tables
         self._table_index = table_index
         self._ping_threads: List[threading.Thread] = []
@@ -22,9 +31,14 @@ class PingTable(Table):
         self._dirty_lines: Set[PingTableLine] = set()
         self._window_dirty_lines: Set[PingTableLine] = set()
 
+<<<<<<< HEAD
         self._configured_tags = set()
         for base_color in (Color.GREEN, Color.YELLOW, Color.RED, Color.GRAY):
             self._ensure_color_tag(base_color)
+=======
+        for color in TABLE_COLORS:
+            self._tree.tag_configure(color, background=color)
+>>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
         self._tree.bind('<Double-Button-1>', self._open_sub_window)
         self._tree.bind('<KeyPress>', self._check_keypress)
 
@@ -580,6 +594,7 @@ class PingTableLine:
         if notify:
             self._table.mark_window_dirty(self)
 
+<<<<<<< HEAD
     def update_line(self, color, color_name=None):
         with self._lock:
             if not self._is_alive:
@@ -603,6 +618,24 @@ class PingTableLine:
         self._table.mark_line_dirty(self)
         if log_mode:
             log.add(host_name, log_mode)
+=======
+    def update_line(self, color):
+        # add line to log
+        log_mode = self._color.update(color)
+        if log_mode and not (settings.log_ignore_dock and log_mode in [LOG_MODE_Y2R, LOG_MODE_R2Y]):
+            log.add(self.host_name, log_mode)
+        # change color and status
+        if color in [Color.GREEN, Color.ORANGE]:
+            if self._status == Status.OFFLINE or Status.CALCULATING:
+                self.status = Status.ONLINE
+            self._statistics += True
+        elif color in [Color.RED, Color.YELLOW]:
+            if self._status == Status.ONLINE or Status.CALCULATING:
+                self.status = Status.OFFLINE
+            self._statistics += False
+        else:
+            self.status = Status.PAUSED
+>>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
 
     def create_window(self):
         with self._lock:
@@ -615,6 +648,7 @@ class PingTableLine:
             win.title(f'({ip}) {host}')
             win.protocol('WM_DELETE_WINDOW', self.close_window)
 
+<<<<<<< HEAD
             text_widget = tk.Text(win, height=6, width=40, state='disabled')
             configured = set()
             for base_color in (Color.RED, Color.YELLOW, Color.GREEN):
@@ -637,6 +671,20 @@ class PingTableLine:
                 self._check_button = check_button
                 self._configured_text_tags = configured
         win.focus_set()
+=======
+            self._text = tk.Text(self._my_window, height=6, width=40)
+            for color in TABLE_COLORS:
+                self._text.tag_config(color, background=color)
+            self._vsb = tk.Scrollbar(self._my_window, orient='vertical', command=self._text.yview)
+            self._text.configure(yscrollcommand=self._vsb.set)
+            self._vsb.pack(side='right', fill='y')
+            self._text.pack(side='left', fill='both', expand=True)
+            self._check_btn_v = tk.IntVar()
+            self._check_button = tk.Checkbutton(self._my_window, text='auto scroll', variable=self._check_btn_v)
+            self._check_button.select()
+            self._check_button.pack(side=tk.TOP)
+        self._my_window.focus_set()
+>>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
 
     def close_window(self):
         with self._lock:
@@ -1586,10 +1634,35 @@ def valid_ip(ip):
         return False
 
 
+<<<<<<< HEAD
 def pinger_thread(table_line: PingTableLine, identifier=None):
     try:
         ping_socket = PingSocket(table_line.ip_address, identifier)
     except OSError as e:
+=======
+def pinger_thread(table_line: PingTableLine, identifier):
+    ip = table_line.ip_address
+    ping_socket = PingSocket(ip, identifier)
+    while settings.running and table_line.is_alive:
+        start_time = datetime.datetime.now()
+        if table_line.pause:
+            time.sleep(settings.ping_sleep_timer / 1000)
+            table_line.update_line(Color.GRAY)
+            continue
+        ping_socket.ip = table_line.ip_address
+        ping_socket.send(settings.ping_buffer_size, settings.ping_ttl, settings.ping_timeout)
+        answer, rtt = ping_socket.receive()
+        if rtt:
+            if rtt < settings.min_threshold:
+                color = Color.YELLOW
+            elif rtt < settings.max_threshold:
+                color = Color.GREEN
+            else:
+                color = Color.ORANGE
+            # color = Color.YELLOW if rtt < settings.min_threshold else Color.GREEN
+        else:
+            color = Color.RED
+>>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
         time_str = datetime.datetime.now().strftime('%d.%m.%Y %H:%M:%S')
         table_line.add_data(f'{time_str} -> Socket error: {e}', Color.RED)
         table_line.update_line(Color.RED)
