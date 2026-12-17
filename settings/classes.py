@@ -73,11 +73,6 @@ class Settings:
         self._ping_ttl = None
         self._statistics_capacity = None
         self._num_of_tables = None
-<<<<<<< HEAD
-=======
-        self._min_threshold = None
-        self._max_threshold = None
->>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
         self._log_save = None
         self._max_miss_threshold = None
         self._have_changed = False
@@ -233,7 +228,6 @@ class Settings:
         return self._num_of_tables
 
     @property
-<<<<<<< HEAD
     def dock_time(self):
         for color_hex, min_thresh, _ in self._color_thresholds:
             if color_hex == Color.GREEN:
@@ -280,14 +274,6 @@ class Settings:
                 return fallback_name
             return fallback_name or matches[-1]
         return fallback_name or default_color_name(norm)
-=======
-    def min_threshold(self):
-        return self._min_threshold
-
-    @property
-    def max_threshold(self):
-        return self._max_threshold
->>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
 
     @property
     def log_save(self):
@@ -306,17 +292,11 @@ class Settings:
                 Config.TTL: self.ping_ttl,
                 Config.STATISTICS_CAPACITY: self.statistics_capacity,
                 Config.NUM_OF_TABLES: self.num_of_tables,
-<<<<<<< HEAD
-=======
-                Config.MIN_THRESHOLD: self.min_threshold,
-                Config.MAX_THRESHOLD: self.max_threshold,
->>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
                 Config.LOG_SAVE: self._log_save,
                 Config.MAX_MISS_THRESHOLD: self.max_miss_threshold}
 
     @config_params.setter
     def config_params(self, config_params):
-<<<<<<< HEAD
         self._text_size = _clamp_setting(Config.TEXT_SIZE, config_params.get(Config.TEXT_SIZE))
         self._ping_sleep_timer = _clamp_setting(Config.SLEEP_TIMER, config_params.get(Config.SLEEP_TIMER))
         self._ping_timeout = _clamp_setting(Config.TIMEOUT, config_params.get(Config.TIMEOUT))
@@ -331,19 +311,6 @@ class Settings:
             Config.MAX_MISS_THRESHOLD, config_params.get(Config.MAX_MISS_THRESHOLD)
         )
         self._table_adder %= self._num_of_tables
-=======
-        self._text_size = config_params[Config.TEXT_SIZE]
-        self._ping_sleep_timer = config_params[Config.SLEEP_TIMER]
-        self._ping_timeout = config_params[Config.TIMEOUT]
-        self._ping_buffer_size = config_params[Config.BUFFER_SIZE]
-        self._ping_ttl = config_params[Config.TTL]
-        self._statistics_capacity = config_params[Config.STATISTICS_CAPACITY]
-        self._num_of_tables = config_params[Config.NUM_OF_TABLES]
-        self._min_threshold = config_params[Config.MIN_THRESHOLD]
-        self._max_threshold = config_params[Config.MAX_THRESHOLD]
-        self._log_save = config_params[Config.LOG_SAVE]
-        self._log_ignore_dock = config_params[Config.LOG_IGNORE_DOCK]
->>>>>>> 734b11659249d57cfee8e38580df5e8e541ad7f6
         if self._root:
             self._set_config()
 
